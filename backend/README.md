@@ -25,6 +25,7 @@ Endpoints:
 - Lightning stream: `ws://localhost:8000/ws/lightning`
 - Archived events: `GET /archive/events?start=<ISO>&end=<ISO>`
 - Rolling summaries: `GET /archive/summary?windows=5,15,60,1440`
+- State summaries: `GET /archive/states/summary`
 - Stored range: `GET /archive/range`
 - Active electrical storm regions: `GET /clusters`
 - Current GOES ABI cloud field: `GET /clouds/current`
@@ -42,13 +43,14 @@ Copy `backend/.env.example` values into your shell or development environment be
 | `LIGHTNING_RECORDED_LOOP` | `true` | Loop the recorded dataset |
 | `LIGHTNING_RECORDED_SPEED` | `1` | Recorded timing multiplier |
 | `LIGHTNING_FLORIDA_FILE` | frontend Florida GeoJSON | Simulation boundary path |
+| `LIGHTNING_STATES_FILE` | frontend Census contiguous-US GeoJSON | State lookup and GOES GLM ingestion boundary |
 | `LIGHTNING_SIMULATED_CELLS` | `2` | Active cells, clamped to 1–3 |
 | `LIGHTNING_SIMULATED_EVENTS_PER_MINUTE` | `24` | Approximate rate per full-intensity cell |
 | `LIGHTNING_SIMULATED_TICK_SECONDS` | `0.25` | Simulation update interval |
 | `LIGHTNING_SIMULATED_MOVEMENT_SCALE` | `18` | Development movement acceleration |
 | `LIGHTNING_REAL_PROVIDER` | `goes-glm` | `goes-glm` or `xweather` |
 | `LIGHTNING_REAL_POLL_INTERVAL_SECONDS` | `60` | Xweather polling interval; minimum 15 seconds |
-| `LIGHTNING_REAL_BUFFER_KM` | `50` | Geographic buffer beyond Florida's boundary |
+| `LIGHTNING_REAL_BUFFER_KM` | `50` | Geographic buffer beyond the active real-provider boundary |
 | `GOES_GLM_BUCKET_URL` | NOAA GOES-19 public S3 bucket | Credential-free GOES-East bucket |
 | `GOES_GLM_PRODUCT` | `GLM-L2-LCFA` | Level 2 events, groups, and flashes product |
 | `GOES_GLM_SATELLITE` | `G19` | Satellite label used in normalized IDs and health |
@@ -97,7 +99,7 @@ $env:LIGHTNING_REAL_PROVIDER = "goes-glm"
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The provider lists only the recent UTC hour prefixes, downloads only new files, extracts `flash_*` arrays rather than constituent groups or events, and deletes each temporary NetCDF file after processing. Flash IDs are deduplicated across files and polling cycles. `flash_energy` is converted into a restrained file-relative intensity value; `flash_area` is used as a fallback when energy is unavailable.
+The provider lists only the recent UTC hour prefixes, downloads only new files, extracts `flash_*` arrays rather than constituent groups or events, and deletes each temporary NetCDF file after processing. Flash IDs are deduplicated across files and polling cycles. `flash_energy` is converted into a restrained file-relative intensity value; `flash_area` is used as a fallback when energy is unavailable. GOES GLM flashes are retained across the contiguous United States plus the configured coastal buffer; the Florida-only mask remains in use for the simulator and ABI cloud field.
 
 GLM files represent roughly 20 seconds of observations and therefore arrive as small flash batches. The frontend holds each received batch, sorts its genuine flash timestamps, and replays the observations across the original 20-second source window. This intentionally adds roughly one source window of display delay while preserving the real within-batch timing, event locations, archive ordering, cluster calculations, and source-age reporting.
 
@@ -122,6 +124,31 @@ The tracker supports formation, merging, splitting, fading, and expiration witho
 Every normalized `goes-glm` flash is inserted into SQLite before it is broadcast. The event ID is the table's primary key, so repeated files or polling windows cannot create duplicate archive rows. Stored fields are the event ID, timestamp, coordinates, source, normalized intensity, and raw flash energy when the GLM file provides it.
 
 Records older than 24 hours are removed at startup and by a periodic cleanup task. SQLite uses WAL mode so local replay reads do not block live inserts. The archive endpoints return normalized payloads that match the WebSocket event contract.
+
+`GET /archive/states/summary` performs point-in-polygon assignment against the
+checked-in Census state boundaries and returns all 48 contiguous states plus
+the District of Columbia. Its fixed response windows are 5, 15, and 60
+minutes:
+
+```json
+{
+  "observedAt": "2026-07-14T15:00:00+00:00",
+  "windowsMinutes": [5, 15, 60],
+  "states": [
+    {
+      "stateId": "12",
+      "abbreviation": "FL",
+      "name": "Florida",
+      "totals": {"5": 12, "15": 37, "60": 91}
+    }
+  ],
+  "unassigned": {"5": 0, "15": 0, "60": 0}
+}
+```
+
+`unassigned` counts archived flashes within the requested windows that do not
+fall inside a contiguous state, including any observations admitted only by
+the configured coastal buffer.
 
 Example range query:
 

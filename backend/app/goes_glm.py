@@ -16,9 +16,9 @@ from xml.etree import ElementTree
 
 from .broadcaster import EventDeduplicator
 from .config import Settings
+from .geography import StateBoundaryIndex
 from .models import LightningEvent
 from .providers import LightningProvider, _wait
-from .sources import FloridaMask
 
 logger = logging.getLogger("uvicorn.error")
 S3_XML_NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
@@ -30,7 +30,7 @@ class GOESGLMProvider(LightningProvider):
     def __init__(self, settings: Settings) -> None:
         super().__init__("goes-glm")
         self._settings = settings
-        self._mask = FloridaMask(settings.florida_file)
+        self._mask = StateBoundaryIndex(settings.states_file)
         self._flash_deduplicator = EventDeduplicator(capacity=250_000)
         self._processed_files: set[str] = set()
         self._processed_file_order: deque[str] = deque()

@@ -50,6 +50,7 @@ class Settings:
     recorded_loop: bool
     recorded_speed: float
     florida_file: Path
+    states_file: Path
     simulated_cells: int
     simulated_events_per_minute: float
     simulated_tick_seconds: float
@@ -126,6 +127,10 @@ class Settings:
             florida_file=Path(os.getenv(
                 "LIGHTNING_FLORIDA_FILE",
                 project_root / "public" / "data" / "florida.geo.json",
+            )),
+            states_file=Path(os.getenv(
+                "LIGHTNING_STATES_FILE",
+                project_root / "public" / "data" / "us-contiguous-states.geo.json",
             )),
             simulated_cells=min(3, max(1, int(os.getenv("LIGHTNING_SIMULATED_CELLS", "2")))),
             simulated_events_per_minute=max(

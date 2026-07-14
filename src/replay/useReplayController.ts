@@ -49,6 +49,41 @@ function mergeReplayEvents(archived: LightningEvent[], buffered: LightningEvent[
   ].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
 }
 
+function mergeSortedBufferedEvents(
+  current: LightningEvent[],
+  incoming: LightningEvent[],
+) {
+  if (current.length === 0) return incoming
+  if (incoming.length === 0) return current
+  incoming.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  if (current[current.length - 1].createdAt <= incoming[0].createdAt) {
+    return [...current, ...incoming]
+  }
+
+  const merged: LightningEvent[] = []
+  let currentIndex = 0
+  let incomingIndex = 0
+  while (currentIndex < current.length && incomingIndex < incoming.length) {
+    const currentEvent = current[currentIndex]
+    const incomingEvent = incoming[incomingIndex]
+    if (
+      currentEvent.createdAt < incomingEvent.createdAt
+      || (currentEvent.createdAt === incomingEvent.createdAt && currentEvent.id <= incomingEvent.id)
+    ) {
+      merged.push(currentEvent)
+      currentIndex += 1
+    } else {
+      merged.push(incomingEvent)
+      incomingIndex += 1
+    }
+  }
+  return [
+    ...merged,
+    ...current.slice(currentIndex),
+    ...incoming.slice(incomingIndex),
+  ]
+}
+
 export function useReplayController(
   liveCells: StormCellVisualState[],
   archivedEvents: LightningEvent[] = [],
@@ -61,13 +96,28 @@ export function useReplayController(
   const [replayTime, setReplayTime] = useState(() => performance.now())
   const [liveNow, setLiveNow] = useState(() => performance.now())
   const replayTimeRef = useRef(replayTime)
+  const pendingEvents = useRef<LightningEvent[]>([])
+  const pendingFlushFrame = useRef<number | null>(null)
   const cellFrames = useRef<StormCellFrame[]>([])
   const lastCellSnapshotAt = useRef(Number.NEGATIVE_INFINITY)
   const historyStartedAt = useRef<number | null>(null)
 
   const recordEvent = useCallback((event: LightningEvent) => {
     if (historyStartedAt.current === null) historyStartedAt.current = event.createdAt
-    setBufferedEvents((current) => [...current, event])
+    pendingEvents.current.push(event)
+    if (pendingFlushFrame.current !== null) return
+    pendingFlushFrame.current = window.requestAnimationFrame(() => {
+      pendingFlushFrame.current = null
+      const batch = pendingEvents.current
+      pendingEvents.current = []
+      setBufferedEvents((current) => mergeSortedBufferedEvents(current, batch))
+    })
+  }, [])
+
+  useEffect(() => () => {
+    if (pendingFlushFrame.current !== null) {
+      window.cancelAnimationFrame(pendingFlushFrame.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -206,6 +256,11 @@ export function useReplayController(
 
   const clearHistory = useCallback(() => {
     const now = performance.now()
+    pendingEvents.current = []
+    if (pendingFlushFrame.current !== null) {
+      window.cancelAnimationFrame(pendingFlushFrame.current)
+      pendingFlushFrame.current = null
+    }
     setBufferedEvents([])
     cellFrames.current = []
     lastCellSnapshotAt.current = Number.NEGATIVE_INFINITY

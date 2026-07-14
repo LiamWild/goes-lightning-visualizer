@@ -5,10 +5,15 @@ import type { CountyActivity } from '../counties/countyAggregation'
 import { VISUAL_CONFIG } from '../config/visualConfig'
 import type {
   CountyFeatureCollection,
-  FloridaFeatureCollection,
+  GeoBoundaryFeatureCollection,
   GeoPosition,
 } from '../types/geo'
-import { isGeoPointInFlorida, projectFloridaCoordinate } from '../utils/floridaGeometry'
+import type { GeographicProjection } from '../geography/types'
+import { FLORIDA_PROJECTION } from '../geography/geographyConfig'
+import {
+  isGeoPointInBoundary,
+  projectGeographicCoordinate,
+} from '../utils/geographyGeometry'
 
 export interface CountySelection {
   countyId: string
@@ -17,9 +22,12 @@ export interface CountySelection {
 
 interface CountyLayerProps {
   counties: CountyFeatureCollection
-  landBoundary: FloridaFeatureCollection
+  landBoundary: GeoBoundaryFeatureCollection
   activity: CountyActivity[]
   selection: CountySelection | null
+  projection?: GeographicProjection
+  elevationAt?: (position: GeoPosition) => number
+  surfaceOffset?: number
 }
 
 interface CountyEdge {
@@ -49,7 +57,7 @@ function interpolate(first: GeoPosition, second: GeoPosition, amount: number): G
 function landSections(
   first: GeoPosition,
   second: GeoPosition,
-  landBoundary: FloridaFeatureCollection,
+  landBoundary: GeoBoundaryFeatureCollection,
 ) {
   const result: Array<[GeoPosition, GeoPosition]> = []
   const angularLength = Math.hypot(second[0] - first[0], second[1] - first[1])
@@ -59,7 +67,7 @@ function landSections(
     const start = interpolate(first, second, section / sections)
     const end = interpolate(first, second, (section + 1) / sections)
     const midpoint = interpolate(start, end, 0.5)
-    if (!isGeoPointInFlorida(midpoint, landBoundary)) continue
+    if (!isGeoPointInBoundary(midpoint, landBoundary)) continue
     result.push([start, end])
   }
 
@@ -68,10 +76,12 @@ function landSections(
 
 function buildCountyLines(
   counties: CountyFeatureCollection,
-  landBoundary: FloridaFeatureCollection,
+  landBoundary: GeoBoundaryFeatureCollection,
+  projection: GeographicProjection,
+  elevationAt: (position: GeoPosition) => number,
+  surfaceOffset: number,
 ): CountyLineGeometry {
   const landEdges = new Map<string, CountyEdge>()
-  const height = VISUAL_CONFIG.florida.surfaceZ + VISUAL_CONFIG.counties.surfaceOffset
 
   counties.features.forEach((feature) => {
     const polygons = feature.geometry.type === 'Polygon'
@@ -107,9 +117,16 @@ function buildCountyLines(
   const byCounty = new Map<string, number[]>()
 
   landEdges.forEach((edge) => {
-    const [firstX, firstY] = projectFloridaCoordinate(edge.first)
-    const [secondX, secondY] = projectFloridaCoordinate(edge.second)
-    const edgePositions = [firstX, firstY, height, secondX, secondY, height]
+    const [firstX, firstY] = projectGeographicCoordinate(edge.first, projection)
+    const [secondX, secondY] = projectGeographicCoordinate(edge.second, projection)
+    const edgePositions = [
+      firstX,
+      firstY,
+      elevationAt(edge.first) + surfaceOffset,
+      secondX,
+      secondY,
+      elevationAt(edge.second) + surfaceOffset,
+    ]
 
     base.push(...edgePositions)
     edge.countyIds.forEach((countyId) => {
@@ -157,10 +174,24 @@ function CountySelectionLine({ positions, selectedAt }: { positions: Float32Arra
   )
 }
 
-export function CountyLayer({ counties, landBoundary, activity, selection }: CountyLayerProps) {
+export function CountyLayer({
+  counties,
+  landBoundary,
+  activity,
+  selection,
+  projection = FLORIDA_PROJECTION,
+  elevationAt = () => VISUAL_CONFIG.florida.surfaceZ,
+  surfaceOffset = VISUAL_CONFIG.counties.surfaceOffset,
+}: CountyLayerProps) {
   const lines = useMemo(
-    () => buildCountyLines(counties, landBoundary),
-    [counties, landBoundary],
+    () => buildCountyLines(
+      counties,
+      landBoundary,
+      projection,
+      elevationAt,
+      surfaceOffset,
+    ),
+    [counties, elevationAt, landBoundary, projection, surfaceOffset],
   )
   const activeCounties = activity.filter((county) => (
     county.totals[5] > 0 && lines.byCounty.has(county.countyId)

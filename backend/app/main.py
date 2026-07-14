@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .broadcaster import ConnectionManager
 from .archive import LightningArchive
 from .config import Settings
+from .geography import StateBoundaryIndex
 from .goes_abi_clouds import GOESABICloudService
 from .service import LightningService
 
@@ -18,9 +19,11 @@ from .service import LightningService
 def create_app(settings: Settings | None = None) -> FastAPI:
     active_settings = settings or Settings.from_environment()
     manager = ConnectionManager()
+    state_index = StateBoundaryIndex(active_settings.states_file)
     archive = LightningArchive(
         active_settings.archive_database,
         active_settings.archive_retention_hours,
+        state_index,
     )
     service = LightningService(active_settings, manager, archive)
     cloud_service = GOESABICloudService(active_settings)
@@ -33,7 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await cloud_service.stop()
         await service.stop()
 
-    app = FastAPI(title="Florida Lightning Development Stream", lifespan=lifespan)
+    app = FastAPI(title="United States Lightning Development Stream", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(active_settings.cors_origins),
@@ -99,6 +102,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/archive/range")
     async def archive_range() -> dict[str, object | None]:
         return await asyncio.to_thread(archive.range)
+
+    @app.get("/archive/states/summary")
+    async def archive_state_summary() -> dict[str, object]:
+        observed_at = datetime.now(timezone.utc)
+        windows = [5, 15, 60]
+        summary = await asyncio.to_thread(
+            archive.state_summary,
+            windows,
+            observed_at,
+        )
+        return {
+            "observedAt": observed_at.isoformat(),
+            "windowsMinutes": windows,
+            **summary,
+        }
 
     @app.get("/clusters")
     async def storm_clusters() -> dict[str, object]:

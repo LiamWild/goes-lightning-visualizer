@@ -5,6 +5,7 @@ import { CountyRanking } from './components/CountyRanking'
 import type { CountySelection } from './components/CountyLayer'
 import { Hud } from './components/Hud'
 import { LiveDiagnostics } from './components/LiveDiagnostics'
+import { RegionNavigation } from './components/RegionNavigation'
 import { ReplayTimeline } from './components/ReplayTimeline'
 import { StormRegionRanking } from './components/StormRegionRanking'
 import { WeatherScene } from './components/WeatherScene'
@@ -13,6 +14,18 @@ import { useLiveArchive } from './archive/useLiveArchive'
 import { deriveLiveCloudCells } from './live/deriveLiveCloudCells'
 import { useGOESCloudField } from './live/useGOESCloudField'
 import { useLiveStormClusters } from './live/useLiveStormClusters'
+import { useGeographicView } from './geography/useGeographicView'
+import { useStateActivitySummary } from './geography/useStateActivitySummary'
+import {
+  filterEventsForRegion,
+  projectCellsForRegion,
+  projectEventsForRegion,
+} from './geography/viewData'
+import {
+  findStateFeature,
+  stateFeatureCollection,
+} from './geography/geographyConfig'
+import type { NationalStateSelection } from './geography/nationalTypes'
 import {
   deriveHealthUrl,
   deriveHttpBaseUrl,
@@ -30,14 +43,13 @@ import {
   type SourceDiagnostics,
 } from './sources/types'
 import type { SimulationPresetId } from './simulation/types'
-import type { CountyFeatureCollection, FloridaFeatureCollection } from './types/geo'
 import type {
   LightningEvent,
   LightningSourceId,
   Point3,
   StormCellVisualState,
 } from './types/lightning'
-import { scenePositionToGeo } from './utils/floridaGeometry'
+import { scenePositionToGeographic } from './utils/geographyGeometry'
 import './App.css'
 
 const EVENT_RATE_WINDOW_MS = 60_000
@@ -49,12 +61,15 @@ const LIVE_API_BASE_URL = (
   import.meta.env.VITE_LIGHTNING_API_URL
   ?? deriveHttpBaseUrl(LIVE_SOURCE_URL)
 ).replace(/\/$/, '')
+const HAS_CONFIGURED_LIVE_SOURCE = LIVE_SOURCE_URL.length > 0
 const EMPTY_SOURCE_DIAGNOSTICS: SourceDiagnostics = { received: 0, duplicates: 0, malformed: 0 }
 
 function App() {
   const [strikeCount, setStrikeCount] = useState(0)
-  const [sourceMode, setSourceMode] = useState<LightningSourceId>('simulated')
-  const [sourceEnabled, setSourceEnabled] = useState(false)
+  const [sourceMode, setSourceMode] = useState<LightningSourceId>(
+    HAS_CONFIGURED_LIVE_SOURCE ? 'live' : 'simulated',
+  )
+  const [sourceEnabled, setSourceEnabled] = useState(HAS_CONFIGURED_LIVE_SOURCE)
   const [sourceStatus, setSourceStatus] = useState<ConnectionStatus>('offline')
   const [cloudsEnabled, setCloudsEnabled] = useState(true)
   const [stormCells, setStormCells] = useState<StormCellVisualState[]>([])
@@ -72,14 +87,20 @@ function App() {
   )
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false)
   const [resetViewRequest, setResetViewRequest] = useState(0)
-  const [floridaBoundary, setFloridaBoundary] = useState<FloridaFeatureCollection | null>(null)
-  const [countyBoundaries, setCountyBoundaries] = useState<CountyFeatureCollection | null>(null)
+  const [hoveredState, setHoveredState] = useState<NationalStateSelection | null>(null)
   const [countyWindow, setCountyWindow] = useState<CountyWindow>(5)
   const [countyMetric, setCountyMetric] = useState<CountyMetric>('total')
   const [countySelection, setCountySelection] = useState<CountySelection | null>(null)
   const nextEventId = useRef(1)
   const recentEventTimes = useRef<number[]>([])
   const clockOriginMs = useRef(Date.now() - performance.now()).current
+  const geographicView = useGeographicView()
+  const countyBoundaries = geographicView.selectedState?.counties ?? null
+  const simulationBoundary = useMemo(() => {
+    if (!geographicView.nationalStates) return null
+    const feature = findStateFeature(geographicView.nationalStates, 'FL')
+    return feature ? stateFeatureCollection(feature) : null
+  }, [geographicView.nationalStates])
   const archiveEnabled = sourceMode === 'live' && sourceEnabled
   const liveCloudField = useGOESCloudField(archiveEnabled, LIVE_API_BASE_URL)
   const liveStormClusters = useLiveStormClusters(archiveEnabled, LIVE_API_BASE_URL)
@@ -114,52 +135,57 @@ function App() {
     archiveOldestEpoch,
     clockOriginMs,
   )
-  const countyActivity = useCountyActivity(countyBoundaries, countyEvents, timelineTime)
+  const nationalStateActivity = useStateActivitySummary(
+    archiveEnabled && (replayMode === 'live' || replayMode === 'catching-up'),
+    LIVE_API_BASE_URL,
+  )
+  const stateCountyEvents = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    return filterEventsForRegion(countyEvents, selected.boundary, selected.config)
+  }, [countyEvents, geographicView.selectedState])
+  const countyActivity = useCountyActivity(countyBoundaries, stateCountyEvents, timelineTime)
   const countyRanking = useMemo(() => (
     rankCountyActivity(countyActivity, countyWindow, countyMetric)
   ), [countyActivity, countyMetric, countyWindow])
-  const observedCloudCells = useMemo(() => (
-    sourceMode !== 'recorded' && displayCells.length > 0
+  const regionalDisplayEvents = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    return filterEventsForRegion(displayEvents, selected.boundary, selected.config)
+  }, [displayEvents, geographicView.selectedState])
+  const stateEvents = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    return projectEventsForRegion(
+      regionalDisplayEvents,
+      selected.config,
+      selected.elevationGrid,
+    )
+  }, [geographicView.selectedState, regionalDisplayEvents])
+  const stateStormCells = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    const observedCloudCells = sourceMode !== 'recorded' && displayCells.length > 0
       ? displayCells
-      : deriveLiveCloudCells(displayEvents, sceneTime ?? performance.now())
-  ), [displayCells, displayEvents, sceneTime, sourceMode])
+      : deriveLiveCloudCells(regionalDisplayEvents, sceneTime ?? performance.now())
+    return projectCellsForRegion(
+      observedCloudCells,
+      selected.boundary,
+      selected.config,
+      selected.elevationGrid,
+    )
+  }, [
+    displayCells,
+    geographicView.selectedState,
+    regionalDisplayEvents,
+    sceneTime,
+    sourceMode,
+  ])
 
   useEffect(() => {
     if (!archiveEnabled || replayMode === 'live' || replayMode === 'catching-up') return
     void ensureArchiveWindow(timelineEpochTime)
   }, [archiveEnabled, ensureArchiveWindow, replayMode, timelineEpochTime])
-
-  useEffect(() => {
-    let active = true
-
-    fetch('/data/florida.geo.json')
-      .then((response) => {
-        if (!response.ok) throw new Error(`Florida boundary request failed: ${response.status}`)
-        return response.json() as Promise<FloridaFeatureCollection>
-      })
-      .then((boundary) => {
-        if (active) setFloridaBoundary(boundary)
-      })
-      .catch((error: unknown) => console.error(error))
-
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    let active = true
-
-    fetch('/data/florida-counties.geo.json')
-      .then((response) => {
-        if (!response.ok) throw new Error(`Florida county request failed: ${response.status}`)
-        return response.json() as Promise<CountyFeatureCollection>
-      })
-      .then((counties) => {
-        if (active) setCountyBoundaries(counties)
-      })
-      .catch((error: unknown) => console.error(error))
-
-    return () => { active = false }
-  }, [])
 
   const receiveStrike = useCallback((event: LightningEvent) => {
     const now = performance.now()
@@ -177,7 +203,12 @@ function App() {
   }, [recordEvent])
 
   const createManualStrike = useCallback((position: Point3) => {
-    const [longitude, latitude] = scenePositionToGeo(position)
+    const selected = geographicView.selectedState
+    if (!selected) return
+    const [longitude, latitude] = scenePositionToGeographic(
+      position,
+      selected.config.projection,
+    )
 
     receiveStrike({
       id: `manual-${nextEventId.current}`,
@@ -190,7 +221,7 @@ function App() {
       intensity: 1,
     })
     nextEventId.current += 1
-  }, [receiveStrike])
+  }, [geographicView.selectedState, receiveStrike])
 
   useEffect(() => {
     const cleanupTimer = window.setInterval(() => {
@@ -233,7 +264,7 @@ function App() {
 
   useEffect(() => {
     setStormCells([])
-    if (!sourceEnabled || !floridaBoundary) {
+    if (!sourceEnabled || (sourceMode === 'simulated' && !simulationBoundary)) {
       setSourceStatus('offline')
       return
     }
@@ -259,7 +290,8 @@ function App() {
       }
 
       const { SimulatedLightningSource } = await import('./simulation/SimulatedLightningSource')
-      return new SimulatedLightningSource(floridaBoundary, simulationPreset)
+      if (!simulationBoundary) throw new Error('Florida simulation boundary is unavailable')
+      return new SimulatedLightningSource(simulationBoundary, simulationPreset)
     }
 
     void createSource().then((createdSource) => {
@@ -287,7 +319,7 @@ function App() {
       setStormCells([])
     }
   }, [
-    floridaBoundary,
+    simulationBoundary,
     receiveStrike,
     recordedPlaybackSpeed,
     simulationPreset,
@@ -318,37 +350,66 @@ function App() {
     scrubTo(time)
     if (archiveEnabled) void ensureArchiveWindow(clockOriginMs + time)
   }, [archiveEnabled, clockOriginMs, ensureArchiveWindow, scrubTo])
+  const selectState = useCallback((selection: NationalStateSelection) => {
+    setHoveredState(null)
+    setCountySelection(null)
+    geographicView.selectState(selection.id)
+  }, [geographicView])
+  const returnToNational = useCallback(() => {
+    setHoveredState(null)
+    setCountySelection(null)
+    geographicView.returnToNational()
+  }, [geographicView])
+  const isFloridaDetail = geographicView.selectedState?.config.id === 'FL'
+  const regionName = geographicView.selectedStateName
+    ?? hoveredState?.name
+    ?? (geographicView.loading ? 'Loading United States' : 'United States')
 
   return (
     <main className="app-shell">
       <WeatherScene
-        boundary={floridaBoundary}
-        counties={countyBoundaries}
+        nationalStates={geographicView.nationalStates}
+        nationalElevationGrid={geographicView.nationalElevationGrid}
+        nationalEvents={countyEvents}
+        nationalStateActivity={nationalStateActivity}
+        selectedState={geographicView.selectedState}
+        stateEvents={stateEvents}
         countyActivity={countyActivity}
         countySelection={countySelection}
-        events={displayEvents}
-        stormCells={observedCloudCells}
+        stormCells={stateStormCells}
         cloudField={
-          sourceMode === 'live' && (replayMode === 'live' || replayMode === 'catching-up')
+          isFloridaDetail
+            && sourceMode === 'live'
+            && (replayMode === 'live' || replayMode === 'catching-up')
             ? liveCloudField
             : null
         }
         sceneTime={sceneTime}
+        sampleEpochTime={timelineEpochTime}
         cloudsEnabled={cloudsEnabled}
         resetViewRequest={resetViewRequest}
+        onStateHover={setHoveredState}
+        onStateSelect={selectState}
         onStrike={createManualStrike}
       />
-      {sourceMode === 'live' && sourceEnabled ? (
-        <StormRegionRanking clusters={liveStormClusters} />
-      ) : (
-        <CountyRanking
-          entries={countyRanking}
-          windowMinutes={countyWindow}
-          metric={countyMetric}
-          onWindowChange={setCountyWindow}
-          onMetricChange={setCountyMetric}
-          onSelectCounty={(countyId) => setCountySelection({ countyId, selectedAt: performance.now() })}
-        />
+      <RegionNavigation
+        regionName={regionName}
+        isNational={!geographicView.selectedStateId}
+        onReturnToNational={returnToNational}
+      />
+      {isFloridaDetail && (
+        sourceMode === 'live' && sourceEnabled ? (
+          <StormRegionRanking clusters={stateStormCells} />
+        ) : (
+          <CountyRanking
+            entries={countyRanking}
+            windowMinutes={countyWindow}
+            metric={countyMetric}
+            onWindowChange={setCountyWindow}
+            onMetricChange={setCountyMetric}
+            onSelectCounty={(countyId) => setCountySelection({ countyId, selectedAt: performance.now() })}
+          />
+        )
       )}
       <ReplayTimeline
         mode={replayMode}

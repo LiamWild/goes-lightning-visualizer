@@ -9,10 +9,13 @@ import {
 } from '../types/lightning'
 
 interface ActivityFieldProps {
-  shapes: THREE.Shape[]
+  shapes?: THREE.Shape[]
+  geometry?: THREE.BufferGeometry
   events: LightningEvent[]
   clusters: StormCellVisualState[]
   sceneTime: number | null
+  projectionScale?: number
+  surfaceOffset?: number
 }
 
 interface FieldResources {
@@ -68,13 +71,27 @@ const activityFragmentShader = `
   }
 `
 
-function createFieldResources(shapes: THREE.Shape[]): FieldResources {
+function createFieldResources(
+  shapes: THREE.Shape[] | undefined,
+  geometry: THREE.BufferGeometry | undefined,
+): FieldResources {
   const resolution = VISUAL_CONFIG.activity.fieldResolution
   const bounds = new THREE.Box2()
 
-  shapes.forEach((shape) => {
+  shapes?.forEach((shape) => {
     shape.getPoints().forEach((point) => bounds.expandByPoint(point))
   })
+
+  const positions = geometry?.getAttribute('position')
+  if (positions) {
+    for (let index = 0; index < positions.count; index += 1) {
+      bounds.expandByPoint(new THREE.Vector2(positions.getX(index), positions.getY(index)))
+    }
+  }
+
+  if (bounds.isEmpty()) {
+    bounds.set(new THREE.Vector2(-1, -1), new THREE.Vector2(1, 1))
+  }
 
   const size = bounds.getSize(new THREE.Vector2())
   const raw = new Float32Array(resolution * resolution)
@@ -145,8 +162,12 @@ function addEventInfluence(
   )
 }
 
-function addClusterInfluence(field: FieldResources, cluster: StormCellVisualState) {
-  const sceneRadius = cluster.radiusKm / 111.32 * VISUAL_CONFIG.projection.scale
+function addClusterInfluence(
+  field: FieldResources,
+  cluster: StormCellVisualState,
+  projectionScale: number,
+) {
+  const sceneRadius = cluster.radiusKm / 111.32 * projectionScale
   const radius = Math.max(VISUAL_CONFIG.activity.influenceRadius * 1.65, sceneRadius * 0.72)
   addRadialInfluence(
     field,
@@ -195,10 +216,11 @@ function updateField(
   events: LightningEvent[],
   clusters: StormCellVisualState[],
   now: number,
+  projectionScale: number,
 ) {
   field.raw.fill(0)
 
-  clusters.forEach((cluster) => addClusterInfluence(field, cluster))
+  clusters.forEach((cluster) => addClusterInfluence(field, cluster, projectionScale))
 
   events.forEach((event) => {
     const ageMs = now - event.createdAt
@@ -214,13 +236,21 @@ function updateField(
   smoothAndUploadField(field)
 }
 
-export function ActivityField({ shapes, events, clusters, sceneTime }: ActivityFieldProps) {
+export function ActivityField({
+  shapes,
+  geometry,
+  events,
+  clusters,
+  sceneTime,
+  projectionScale = VISUAL_CONFIG.projection.scale,
+  surfaceOffset = VISUAL_CONFIG.florida.surfaceZ + 0.003,
+}: ActivityFieldProps) {
   const material = useRef<THREE.ShaderMaterial>(null)
   const lastUpdateAt = useRef(0)
   const lastSampleTime = useRef(Number.NaN)
   const lastEventCount = useRef(-1)
   const lastClusterSignature = useRef('')
-  const field = useMemo(() => createFieldResources(shapes), [shapes])
+  const field = useMemo(() => createFieldResources(shapes, geometry), [geometry, shapes])
   const uniforms = useMemo(() => ({
     uActivityField: { value: field.texture },
     uFieldMinimum: { value: field.bounds.min },
@@ -262,7 +292,7 @@ export function ActivityField({ shapes, events, clusters, sceneTime }: ActivityF
       return
     }
 
-    updateField(field, events, clusters, sampleTime)
+    updateField(field, events, clusters, sampleTime, projectionScale)
     lastUpdateAt.current = wallTime
     lastSampleTime.current = sampleTime
     lastEventCount.current = events.length
@@ -271,10 +301,11 @@ export function ActivityField({ shapes, events, clusters, sceneTime }: ActivityF
 
   return (
     <mesh
-      position={[0, 0, VISUAL_CONFIG.florida.surfaceZ + 0.003]}
+      geometry={geometry}
+      position={[0, 0, surfaceOffset]}
       renderOrder={1}
     >
-      <shapeGeometry args={[shapes]} />
+      {!geometry && shapes && <shapeGeometry args={[shapes]} />}
       <shaderMaterial
         ref={material}
         vertexShader={activityVertexShader}
@@ -282,6 +313,7 @@ export function ActivityField({ shapes, events, clusters, sceneTime }: ActivityF
         uniforms={uniforms}
         transparent
         depthWrite={false}
+        side={THREE.DoubleSide}
       />
     </mesh>
   )

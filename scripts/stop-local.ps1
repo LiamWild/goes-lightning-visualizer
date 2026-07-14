@@ -38,4 +38,4 @@ foreach ($processId in @([int]$state.frontendPid, [int]$state.backendPid)) {
 }
 
 Remove-Item -LiteralPath $statePath -Force
-Write-Host 'Florida lightning visualizer stopped.' -ForegroundColor Green
+Write-Host 'United States lightning visualizer stopped.' -ForegroundColor Green

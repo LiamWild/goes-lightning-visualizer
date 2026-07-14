@@ -10,7 +10,7 @@ import type {
   StormCellHandler,
   StormCellLightningSource,
 } from '../sources/types'
-import type { FloridaFeatureCollection, GeoPosition } from '../types/geo'
+import type { GeoBoundaryFeatureCollection, GeoPosition } from '../types/geo'
 import {
   createRandomFloridaGeoPosition,
   geoPositionToScene,
@@ -59,11 +59,11 @@ export class SimulatedLightningSource implements StormCellLightningSource {
   private onStatus: SourceStatusHandler | null = null
   private cellHandlers = new Set<StormCellHandler>()
   private currentStatus: ConnectionStatus = 'offline'
-  private readonly boundary: FloridaFeatureCollection
+  private readonly boundary: GeoBoundaryFeatureCollection
   private readonly presetId: SimulationPresetId
 
   constructor(
-    boundary: FloridaFeatureCollection,
+    boundary: GeoBoundaryFeatureCollection,
     presetId: SimulationPresetId,
   ) {
     this.boundary = boundary
@@ -156,6 +156,8 @@ export class SimulatedLightningSource implements StormCellLightningSource {
   private toVisualCell(cell: SimulatedStormCell) {
     return {
       id: cell.id,
+      longitude: cell.center[0],
+      latitude: cell.center[1],
       position: geoPositionToScene(cell.center),
       radiusKm: cell.radiusKm,
       intensity: cell.electricalIntensity,

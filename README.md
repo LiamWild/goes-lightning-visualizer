@@ -1,6 +1,6 @@
-# Florida Lightning Field
+# United States Lightning Field
 
-An atmospheric, interactive Florida lightning visualizer built with Vite, React, TypeScript, Three.js, React Three Fiber, and Drei.
+An atmospheric, interactive lightning visualizer built with Vite, React, TypeScript, Three.js, React Three Fiber, and Drei. It opens on a sourced 3D terrain view of the contiguous United States; hover and select any state to enter a higher-resolution detail view. Florida currently includes the complete county, city-label, satellite-cloud, and activity-ranking treatment, while other states use the reusable terrain, outline, and live-activity renderer.
 
 ## One-command local start (Windows)
 
@@ -17,7 +17,7 @@ From PowerShell, the equivalent commands are:
 
 The launcher uses NOAA GOES GLM mode by default. It writes service output to `logs/` and records only the processes it started in `.weatherapp-local.json`, so the stop script does not terminate unrelated Node or Python processes.
 
-Florida's local GeoJSON boundary is derived from the U.S. Census Bureau's 2024 Cartographic Boundary Files at 1:500,000 scale. The included conversion script can regenerate the browser asset from the official KML release.
+The national and state boundaries are derived from the U.S. Census Bureau's 2024 Cartographic Boundary Files. Florida's detailed boundary uses the 1:500,000 release; the national overview uses the 1:20,000,000 release. Terrain grids are sampled from Mapzen/AWS Terrain Tiles and can be regenerated with `scripts/generate_terrain_grids.ps1`. Source and regeneration notes are stored beside the local assets.
 
 ## Install and run
 
@@ -26,7 +26,7 @@ pnpm install
 pnpm dev
 ```
 
-Open the local URL printed by Vite. Click anywhere on the Florida surface to create a manual test strike. The minimal source controls can switch between simulated, recorded, and live input without changing the renderer.
+Open the local URL printed by Vite. Select a state from the national map; in state detail, click the surface to create a manual test flash. The minimal source controls can switch between simulated, recorded, and live input without changing the renderer. When `VITE_LIGHTNING_WS_URL` is configured, the app starts in Live mode automatically and safely reconnects if the backend is still starting.
 
 The simulated source uses moving storm cells rather than statewide random points. Choose **Quiet**, **Typical summer afternoon**, or **Intense outbreak**. Recorded mode replays `public/data/recorded-lightning.sample.json` with its original event spacing, supports 0.5x–4x speed, and loops for development.
 

@@ -152,6 +152,14 @@ function Stop-StartedProcess {
 
 Normalize-ProcessPath
 
+$bundledNodeBin = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin'
+if (Test-Path -LiteralPath $bundledNodeBin) {
+    $pathSegments = @($env:Path -split ';')
+    if ($pathSegments -notcontains $bundledNodeBin) {
+        $env:Path = "$bundledNodeBin;$env:Path"
+    }
+}
+
 if (Test-Path -LiteralPath $statePath) {
     try {
         $existing = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -160,7 +168,7 @@ if (Test-Path -LiteralPath $statePath) {
 
         if ($backendAlive -and $frontendAlive) {
             Write-Host ''
-            Write-Host 'Florida lightning visualizer is already running.' -ForegroundColor Cyan
+            Write-Host 'United States lightning visualizer is already running.' -ForegroundColor Cyan
             Write-Host "App:    $($existing.appUrl)"
             Write-Host "Health: $($existing.healthUrl)"
             Write-Host 'Stop:   .\scripts\stop-local.ps1'
@@ -308,7 +316,7 @@ try {
     }
 
     Write-Host ''
-    Write-Host 'Florida lightning visualizer is online locally.' -ForegroundColor Green
+    Write-Host 'United States lightning visualizer is online locally.' -ForegroundColor Green
     Write-Host "App:    $appUrl" -ForegroundColor Cyan
     Write-Host "Health: $healthUrl"
     Write-Host 'Mode:   NOAA GOES GLM (live when NOAA files are available)'

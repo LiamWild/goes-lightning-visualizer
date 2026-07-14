@@ -1,3 +1,5 @@
+import { FLORIDA_DEFAULT_CAMERA, FLORIDA_PROJECTION } from '../geography/geographyConfig'
+
 export const VISUAL_CONFIG = {
   colors: {
     background: '#050914',
@@ -23,24 +25,9 @@ export const VISUAL_CONFIG = {
     hemisphereGround: '#050914',
     directionalLight: '#dce5ef',
   },
-  projection: {
-    centerLongitude: -83.83315,
-    centerLatitude: 27.7611,
-    scale: 1.15,
-    bounds: {
-      minLongitude: -87.634938,
-      maxLongitude: -80.031362,
-      minLatitude: 24.521304,
-      maxLatitude: 31.000888,
-    },
-  },
+  projection: FLORIDA_PROJECTION,
   camera: {
-    position: [3.1, 10.2, 8.8] as [number, number, number],
-    target: [0, 0.08, 0] as [number, number, number],
-    fov: 40,
-    defaultZoom: 1,
-    minimumDistance: 6.2,
-    maximumDistance: 17,
+    ...FLORIDA_DEFAULT_CAMERA,
     minimumPolarAngle: 0.3,
     maximumPolarAngle: Math.PI / 2 - 0.08,
     dampingFactor: 0.075,

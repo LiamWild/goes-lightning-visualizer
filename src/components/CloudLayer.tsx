@@ -2,15 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { VISUAL_CONFIG } from '../config/visualConfig'
+import { FLORIDA_PROJECTION } from '../geography/geographyConfig'
+import type { GeographicProjection } from '../geography/types'
 import type { GOESCloudField } from '../live/useGOESCloudField'
 import { getLightningIntensity, type LightningEvent, type StormCellVisualState } from '../types/lightning'
-import { projectFloridaCoordinate } from '../utils/floridaGeometry'
+import { projectGeographicCoordinate } from '../utils/geographyGeometry'
 
 interface CloudLayerProps {
   cells: StormCellVisualState[]
   events: LightningEvent[]
   sceneTime: number | null
   field: GOESCloudField | null
+  projection?: GeographicProjection
 }
 
 interface RenderCloudField {
@@ -88,12 +91,15 @@ const cloudFragmentShader = `
   }
 `
 
-function createCloudPlaneResources(field: RenderCloudField): CloudPlaneResources {
+function createCloudPlaneResources(
+  field: RenderCloudField,
+  projection: GeographicProjection,
+): CloudPlaneResources {
   const corners = [
-    projectFloridaCoordinate([field.bounds.minLongitude, field.bounds.minLatitude]),
-    projectFloridaCoordinate([field.bounds.maxLongitude, field.bounds.minLatitude]),
-    projectFloridaCoordinate([field.bounds.minLongitude, field.bounds.maxLatitude]),
-    projectFloridaCoordinate([field.bounds.maxLongitude, field.bounds.maxLatitude]),
+    projectGeographicCoordinate([field.bounds.minLongitude, field.bounds.minLatitude], projection),
+    projectGeographicCoordinate([field.bounds.maxLongitude, field.bounds.minLatitude], projection),
+    projectGeographicCoordinate([field.bounds.minLongitude, field.bounds.maxLatitude], projection),
+    projectGeographicCoordinate([field.bounds.maxLongitude, field.bounds.maxLatitude], projection),
   ]
   const xs = corners.map(([x]) => x)
   const zs = corners.map(([, northing]) => -northing)
@@ -132,11 +138,14 @@ function createCloudPlaneResources(field: RenderCloudField): CloudPlaneResources
   return { geometry, texture, textureData }
 }
 
-function deriveCellField(cells: StormCellVisualState[]): RenderCloudField | null {
+function deriveCellField(
+  cells: StormCellVisualState[],
+  projection: GeographicProjection,
+): RenderCloudField | null {
   if (cells.length === 0) return null
   const width = 56
   const height = 48
-  const bounds = VISUAL_CONFIG.projection.bounds
+  const bounds = projection.bounds
   const density = new Array<number>(width * height).fill(0)
   const topHeightMeters = new Array<number>(width * height).fill(0)
 
@@ -152,13 +161,13 @@ function deriveCellField(cells: StormCellVisualState[]): RenderCloudField | null
         bounds.maxLongitude,
         column / (width - 1),
       )
-      const [x, northing] = projectFloridaCoordinate([longitude, latitude])
+      const [x, northing] = projectGeographicCoordinate([longitude, latitude], projection)
       const z = -northing
       let localDensity = 0
       let localHeight = 0
 
       cells.forEach((cell) => {
-        const radius = Math.max(0.12, cell.radiusKm / 111.32 * VISUAL_CONFIG.projection.scale)
+        const radius = Math.max(0.12, cell.radiusKm / 111.32 * projection.scale)
         const distance = Math.hypot(x - cell.position[0], z - cell.position[2])
         const contribution = Math.exp(-0.5 * (distance / (radius * 0.72)) ** 2)
           * THREE.MathUtils.clamp(cell.intensity, 0, 1)
@@ -188,6 +197,7 @@ function deriveCellField(cells: StormCellVisualState[]): RenderCloudField | null
 function focusSatelliteField(
   field: GOESCloudField,
   cells: StormCellVisualState[],
+  projection: GeographicProjection,
 ): RenderCloudField {
   const density = new Array<number>(field.density.length).fill(0)
 
@@ -207,7 +217,7 @@ function focusSatelliteField(
         field.bounds.maxLongitude,
         column / Math.max(1, field.width - 1),
       )
-      const [x, northing] = projectFloridaCoordinate([longitude, latitude])
+      const [x, northing] = projectGeographicCoordinate([longitude, latitude], projection)
       const z = -northing
       let electricalInfluence = 0
 
@@ -216,7 +226,7 @@ function focusSatelliteField(
           0.42,
           (cell.radiusKm + VISUAL_CONFIG.clouds.electricalFocusBufferKm)
             / 111.32
-            * VISUAL_CONFIG.projection.scale,
+            * projection.scale,
         )
         const distance = Math.hypot(x - cell.position[0], z - cell.position[2])
         const influence = Math.exp(-0.5 * (distance / focusRadius) ** 2)
@@ -249,12 +259,14 @@ function SatelliteCloudField({
   field,
   events,
   sceneTime,
+  projection,
 }: {
   field: RenderCloudField
   events: LightningEvent[]
   sceneTime: number | null
+  projection: GeographicProjection
 }) {
-  const [resources] = useState(() => createCloudPlaneResources(field))
+  const [resources] = useState(() => createCloudPlaneResources(field, projection))
   const materialRefs = useRef<Array<THREE.ShaderMaterial | null>>([])
   const currentDensity = useRef(new Float32Array(field.density))
   const targetDensity = useRef(new Float32Array(field.density))
@@ -372,12 +384,18 @@ function SatelliteCloudField({
   )
 }
 
-export function CloudLayer({ cells, events, sceneTime, field }: CloudLayerProps) {
-  const derivedField = useMemo(() => deriveCellField(cells), [cells])
+export function CloudLayer({
+  cells,
+  events,
+  sceneTime,
+  field,
+  projection = FLORIDA_PROJECTION,
+}: CloudLayerProps) {
+  const derivedField = useMemo(() => deriveCellField(cells, projection), [cells, projection])
   const renderField = useMemo<RenderCloudField | null>(() => {
     if (!field) return derivedField
-    return focusSatelliteField(field, cells)
-  }, [cells, derivedField, field])
+    return focusSatelliteField(field, cells, projection)
+  }, [cells, derivedField, field, projection])
 
   if (!renderField) return null
   return (
@@ -386,6 +404,7 @@ export function CloudLayer({ cells, events, sceneTime, field }: CloudLayerProps)
       field={renderField}
       events={events}
       sceneTime={sceneTime}
+      projection={projection}
     />
   )
 }
