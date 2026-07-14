@@ -1,0 +1,105 @@
+[
+  {
+    "id": "recorded-001",
+    "timestamp": "2026-07-13T19:00:00.000Z",
+    "latitude": 28.5383,
+    "longitude": -81.3792,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.72,
+    "amperage": -18400
+  },
+  {
+    "id": "recorded-002",
+    "timestamp": "2026-07-13T19:00:02.400Z",
+    "latitude": 28.6071,
+    "longitude": -81.4438,
+    "eventType": "in_cloud",
+    "intensity": 0.48
+  },
+  {
+    "id": "recorded-003",
+    "timestamp": "2026-07-13T19:00:05.200Z",
+    "latitude": 28.3914,
+    "longitude": -81.6187,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.83,
+    "amperage": 26700
+  },
+  {
+    "id": "recorded-004",
+    "timestamp": "2026-07-13T19:00:07.900Z",
+    "latitude": 28.8278,
+    "longitude": -81.6854,
+    "eventType": "in_cloud",
+    "intensity": 0.57
+  },
+  {
+    "id": "recorded-005",
+    "timestamp": "2026-07-13T19:00:11.100Z",
+    "latitude": 27.9506,
+    "longitude": -81.9398,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.91,
+    "amperage": -32100
+  },
+  {
+    "id": "recorded-006",
+    "timestamp": "2026-07-13T19:00:13.000Z",
+    "latitude": 28.0452,
+    "longitude": -81.7851,
+    "eventType": "in_cloud",
+    "intensity": 0.44
+  },
+  {
+    "id": "recorded-007",
+    "timestamp": "2026-07-13T19:00:16.600Z",
+    "latitude": 27.7676,
+    "longitude": -82.6403,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.76,
+    "amperage": 21100
+  },
+  {
+    "id": "recorded-008",
+    "timestamp": "2026-07-13T19:00:18.300Z",
+    "latitude": 27.8964,
+    "longitude": -82.2785,
+    "eventType": "in_cloud",
+    "intensity": 0.52
+  },
+  {
+    "id": "recorded-009",
+    "timestamp": "2026-07-13T19:00:22.800Z",
+    "latitude": 28.2451,
+    "longitude": -82.1698,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.68,
+    "amperage": -15900
+  },
+  {
+    "id": "recorded-010",
+    "timestamp": "2026-07-13T19:00:25.100Z",
+    "latitude": 29.1872,
+    "longitude": -82.1401,
+    "eventType": "in_cloud",
+    "intensity": 0.61
+  },
+  {
+    "id": "recorded-011",
+    "timestamp": "2026-07-13T19:00:28.700Z",
+    "latitude": 29.6520,
+    "longitude": -82.3248,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.79,
+    "amperage": -23800
+  },
+  {
+    "id": "recorded-012",
+    "timestamp": "2026-07-13T19:00:32.000Z",
+    "latitude": 30.3322,
+    "longitude": -81.6557,
+    "eventType": "cloud_to_ground",
+    "intensity": 0.87,
+    "amperage": 29400
+  }
+]
