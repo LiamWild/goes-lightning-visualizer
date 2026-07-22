@@ -1,5 +1,22 @@
 import { FLORIDA_DEFAULT_CAMERA, FLORIDA_PROJECTION } from '../geography/geographyConfig'
 
+export const CLOUD_QUALITY = {
+  low: {
+    label: 'Low',
+    raySteps: 16,
+  },
+  medium: {
+    label: 'Medium',
+    raySteps: 32,
+  },
+  high: {
+    label: 'High',
+    raySteps: 48,
+  },
+} as const
+
+export type CloudQuality = keyof typeof CLOUD_QUALITY
+
 export const VISUAL_CONFIG = {
   colors: {
     background: '#050914',
@@ -14,8 +31,8 @@ export const VISUAL_CONFIG = {
     activityCyan: '#527f8b',
     activityIndigo: '#3c4c77',
     activityViolet: '#665678',
-    cloudSlate: '#34445b',
-    cloudViolet: '#514967',
+    cloudSlate: '#3d506a',
+    cloudViolet: '#625979',
     countyBorder: '#728198',
     countyGlowLow: '#304a70',
     countyGlowHigh: '#65708f',
@@ -86,13 +103,13 @@ export const VISUAL_CONFIG = {
     updateIntervalMs: 50,
   },
   clouds: {
-    opacity: 0.082,
-    fieldOpacity: 0.092,
-    fieldThreshold: 0.16,
+    opacity: 0.13,
+    fieldOpacity: 0.118,
+    fieldThreshold: 0.135,
     layerHeight: 0.42,
-    thickness: 0.1,
-    verticalScale: 0.28,
-    verticalSpread: 0.09,
+    thickness: 0.18,
+    verticalScale: 0.34,
+    verticalSpread: 0.115,
     scale: 1.08,
     driftSpeed: 2.6,
     dataTransitionSpeed: 0.72,
@@ -100,6 +117,38 @@ export const VISUAL_CONFIG = {
     unfocusedOpacityScale: 0.025,
     internalFlashIntensity: 0.82,
     flashDurationMs: 460,
+    quality: CLOUD_QUALITY,
+    field: {
+      resolution: 160,
+      retentionMs: 15 * 60_000,
+      decaySeconds: 240,
+      smoothingPasses: 4,
+      smoothingStrength: 0.82,
+      threshold: 0.006,
+      thresholdSoftness: 0.052,
+      inputGain: 1.8,
+      paddingFraction: 0.06,
+      updateIntervalMs: 120,
+      baseHeight: 0.16,
+      maximumWorldHeight: 0.68,
+      maximumHeightFraction: 0.58,
+      edgeErosion: 0.34,
+      fallbackOpacity: 0.3,
+    },
+    raymarch: {
+      density: 2.05,
+      brightness: 1.22,
+      opacity: 1.08,
+      extinction: 7.2,
+      erosion: 0.32,
+      detailScale: 4.4,
+      cloudBaseHeight: 0.18,
+      verticalDevelopment: 1.34,
+      windDeformation: 0.34,
+      lightningIlluminationRadius: 0.62,
+      lightningScatteringStrength: 1.18,
+      minimumClusterIntensity: 0.08,
+    },
   },
   counties: {
     borderOpacity: 0.1,

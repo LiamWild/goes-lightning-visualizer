@@ -1,410 +1,446 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { VISUAL_CONFIG } from '../config/visualConfig'
-import { FLORIDA_PROJECTION } from '../geography/geographyConfig'
+import {
+  createLightningWeatherSource,
+  createWeatherIntensityField,
+  disposeWeatherIntensityField,
+  updateWeatherIntensityField,
+  type CloudFieldDebugMode,
+  type WeatherFieldSource,
+  type WeatherIntensityField,
+} from '../clouds/weatherIntensityField'
+import { VISUAL_CONFIG, type CloudQuality } from '../config/visualConfig'
 import type { GeographicProjection } from '../geography/types'
-import type { GOESCloudField } from '../live/useGOESCloudField'
-import { getLightningIntensity, type LightningEvent, type StormCellVisualState } from '../types/lightning'
-import { projectGeographicCoordinate } from '../utils/geographyGeometry'
+import type { LightningEvent } from '../types/lightning'
+import { getLightningIntensity } from '../types/lightning'
+import { padGeographicBounds } from '../utils/geographyGeometry'
 
 interface CloudLayerProps {
-  cells: StormCellVisualState[]
   events: LightningEvent[]
   sceneTime: number | null
-  field: GOESCloudField | null
-  projection?: GeographicProjection
+  quality: CloudQuality
+  projection: GeographicProjection
+  debugMode?: CloudFieldDebugMode
+  supplementalSources?: WeatherFieldSource[]
 }
 
-interface RenderCloudField {
-  key: string
-  width: number
-  height: number
-  bounds: GOESCloudField['bounds']
-  density: number[]
-  topHeightMeters: number[]
+interface CloudVolumeProps {
+  field: WeatherIntensityField
+  events: LightningEvent[]
+  sceneTime: number | null
+  quality: CloudQuality
 }
 
-const CLOUD_LAYERS = [
-  { heightFactor: 0.42, opacityFactor: 1 },
-  { heightFactor: 0.58, opacityFactor: 0.28 },
-] as const
+const MAX_RAY_STEPS = 56
+const MAX_INTERNAL_FLASHES = 4
+const EMPTY_WEATHER_SOURCES: WeatherFieldSource[] = []
 
-interface CloudPlaneResources {
-  geometry: THREE.PlaneGeometry
-  texture: THREE.DataTexture
-  textureData: Uint8Array
-}
-
-const cloudVertexShader = `
-  uniform sampler2D uCloudMap;
-  uniform float uThickness;
-  uniform float uVerticalScale;
-  uniform float uLayerFactor;
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
-
+const volumeVertexShader = `
+  varying vec3 vLocalPosition;
   void main() {
-    vUv = uv;
-    vec4 cloudSample = texture2D(uCloudMap, uv);
-    vec3 displaced = position;
-    displaced.y += cloudSample.r * uThickness * (0.35 + uLayerFactor * 0.65);
-    displaced.y += cloudSample.g * uVerticalScale * uLayerFactor;
-    vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
-    vWorldPosition = worldPosition.xyz;
-    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+    vLocalPosition = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
 
-const cloudFragmentShader = `
-  uniform sampler2D uCloudMap;
+const volumeFragmentShader = `
+  #define MAX_RAY_STEPS ${MAX_RAY_STEPS}
+  #define MAX_INTERNAL_FLASHES ${MAX_INTERNAL_FLASHES}
+
+  uniform sampler2D uSmoothedField;
+  uniform sampler2D uCloudMask;
+  uniform vec3 uCameraLocal;
+  uniform mat4 uModelMatrix;
   uniform vec3 uSlateColor;
   uniform vec3 uVioletColor;
   uniform vec3 uFlashColor;
+  uniform vec3 uFlashPositions[MAX_INTERNAL_FLASHES];
+  uniform float uFlashStrengths[MAX_INTERNAL_FLASHES];
+  uniform float uTime;
+  uniform float uDensity;
+  uniform float uBrightness;
   uniform float uOpacity;
-  uniform float uThreshold;
-  uniform float uLayerFactor;
-  uniform vec3 uFlashPosition;
-  uniform float uFlash;
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
+  uniform float uExtinction;
+  uniform float uErosion;
+  uniform float uDetailScale;
+  uniform float uMaximumHeight;
+  uniform float uLightningRadius;
+  uniform float uLightningScattering;
+  uniform int uRaySteps;
+  varying vec3 vLocalPosition;
 
-  float cloudNoise(vec2 uv) {
-    float broad = sin(uv.x * 43.0 + uv.y * 29.0 + uLayerFactor * 7.0);
-    float fine = sin(uv.x * 91.0 - uv.y * 67.0 + uLayerFactor * 13.0);
-    return 0.88 + broad * 0.07 + fine * 0.035;
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float valueNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    return mix(
+      mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+      mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+      f.z
+    );
+  }
+
+  float edgeNoise(vec3 p) {
+    return valueNoise(p) * 0.62
+      + valueNoise(p * 2.07 + 5.3) * 0.27
+      + valueNoise(p * 4.13 - 8.1) * 0.11;
+  }
+
+  vec2 intersectBox(vec3 rayOrigin, vec3 rayDirection) {
+    // Raymarch in the unit volume so geographic scene scale does not change step count.
+    vec3 directionSign = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), rayDirection));
+    vec3 safeDirection = directionSign * max(abs(rayDirection), vec3(0.00001));
+    vec3 inverseDirection = 1.0 / safeDirection;
+    vec3 first = (vec3(-0.5) - rayOrigin) * inverseDirection;
+    vec3 second = (vec3(0.5) - rayOrigin) * inverseDirection;
+    vec3 nearBounds = min(first, second);
+    vec3 farBounds = max(first, second);
+    return vec2(
+      max(max(nearBounds.x, nearBounds.y), nearBounds.z),
+      min(min(farBounds.x, farBounds.y), farBounds.z)
+    );
+  }
+
+  float fieldDensity(vec3 localPosition) {
+    vec2 uv = vec2(localPosition.x + 0.5, 0.5 - localPosition.z);
+    float smoothed = texture2D(uSmoothedField, uv).r;
+    float mask = texture2D(uCloudMask, uv).r;
+    if (mask < 0.002) return 0.0;
+
+    float boundaryFade = smoothstep(0.0, 0.025, uv.x)
+      * (1.0 - smoothstep(0.975, 1.0, uv.x))
+      * smoothstep(0.0, 0.025, uv.y)
+      * (1.0 - smoothstep(0.975, 1.0, uv.y));
+
+    float height = localPosition.y + 0.5;
+    float topHeight = mix(0.18, uMaximumHeight, smoothstep(0.08, 0.78, smoothed));
+    float baseFalloff = smoothstep(0.025, 0.105, height);
+    float topFalloff = 1.0 - smoothstep(max(0.08, topHeight - 0.16), topHeight, height);
+
+    vec3 noisePosition = vec3(
+      uv.x * uDetailScale,
+      height * 1.35,
+      uv.y * uDetailScale
+    );
+    noisePosition += vec3(uTime * 0.006, 0.0, -uTime * 0.004);
+    float noise = edgeNoise(noisePosition);
+    float edgeBand = 1.0 - abs(mask * 2.0 - 1.0);
+    float erodedMask = clamp(mask + (noise - 0.5) * uErosion * edgeBand, 0.0, 1.0);
+    float internalVariation = 0.88 + (noise - 0.5) * 0.18;
+
+    return clamp(
+      erodedMask
+        * boundaryFade
+        * baseFalloff
+        * topFalloff
+        * mix(0.42, 1.0, smoothed)
+        * internalVariation
+        * uDensity,
+      0.0,
+      1.0
+    );
   }
 
   void main() {
-    vec4 cloudSample = texture2D(uCloudMap, vUv);
-    float density = cloudSample.r;
-    float body = smoothstep(uThreshold, min(1.0, uThreshold + 0.34), density);
-    body *= cloudNoise(vUv);
-    if (body < 0.006) discard;
+    vec3 rayDirection = normalize(vLocalPosition - uCameraLocal);
+    vec2 hit = intersectBox(uCameraLocal, rayDirection);
+    if (hit.x > hit.y) discard;
 
-    float flashDistance = distance(vWorldPosition.xz, uFlashPosition.xz);
-    float localFlash = uFlash * exp(-flashDistance * flashDistance * 1.55);
-    vec3 color = mix(uSlateColor, uVioletColor, 0.16 + density * 0.58);
-    color = mix(color, uFlashColor, clamp(localFlash, 0.0, 0.86));
-    float alpha = body * uOpacity * (1.0 + localFlash * 0.35);
-    gl_FragColor = vec4(color, alpha);
+    float start = max(hit.x, 0.0);
+    float end = hit.y;
+    float travel = end - start;
+    if (travel <= 0.0) discard;
+
+    float stepSize = travel / float(uRaySteps);
+    float jitter = hash31(vLocalPosition * 61.7);
+    float t = start + jitter * stepSize;
+    float alpha = 0.0;
+    vec3 accumulated = vec3(0.0);
+
+    for (int index = 0; index < MAX_RAY_STEPS; index += 1) {
+      if (index >= uRaySteps || t > end || alpha > 0.985) break;
+      vec3 samplePoint = uCameraLocal + rayDirection * t;
+      float density = fieldDensity(samplePoint);
+      if (density > 0.002) {
+        vec3 worldPoint = (uModelMatrix * vec4(samplePoint, 1.0)).xyz;
+        float localFlash = 0.0;
+        for (int flashIndex = 0; flashIndex < MAX_INTERNAL_FLASHES; flashIndex += 1) {
+          float flashDistance = distance(worldPoint, uFlashPositions[flashIndex]);
+          localFlash += uFlashStrengths[flashIndex]
+            * exp(-flashDistance * flashDistance / max(0.001, uLightningRadius * uLightningRadius));
+        }
+        float scatter = localFlash * uLightningScattering * (0.2 + density * 0.8);
+        vec3 cloudColor = mix(uSlateColor, uVioletColor, 0.12 + density * 0.42);
+        cloudColor *= (0.62 + density * 0.38) * uBrightness;
+        cloudColor = mix(cloudColor, uFlashColor, clamp(scatter, 0.0, 0.94));
+        float sampleAlpha = 1.0 - exp(-density * stepSize * uExtinction);
+        accumulated += (1.0 - alpha) * cloudColor * sampleAlpha;
+        alpha += (1.0 - alpha) * sampleAlpha;
+      }
+      t += stepSize;
+    }
+
+    if (alpha < 0.002) discard;
+    float silhouetteFade = smoothstep(0.002, 0.026, alpha);
+    gl_FragColor = vec4(accumulated, clamp(alpha * silhouetteFade * uOpacity, 0.0, 1.0));
   }
 `
 
-function createCloudPlaneResources(
-  field: RenderCloudField,
-  projection: GeographicProjection,
-): CloudPlaneResources {
-  const corners = [
-    projectGeographicCoordinate([field.bounds.minLongitude, field.bounds.minLatitude], projection),
-    projectGeographicCoordinate([field.bounds.maxLongitude, field.bounds.minLatitude], projection),
-    projectGeographicCoordinate([field.bounds.minLongitude, field.bounds.maxLatitude], projection),
-    projectGeographicCoordinate([field.bounds.maxLongitude, field.bounds.maxLatitude], projection),
-  ]
-  const xs = corners.map(([x]) => x)
-  const zs = corners.map(([, northing]) => -northing)
-  const minimumX = Math.min(...xs)
-  const maximumX = Math.max(...xs)
-  const minimumZ = Math.min(...zs)
-  const maximumZ = Math.max(...zs)
-  const geometry = new THREE.PlaneGeometry(
-    maximumX - minimumX,
-    maximumZ - minimumZ,
-    Math.min(95, Math.max(1, field.width - 1)),
-    Math.min(63, Math.max(1, field.height - 1)),
-  )
-  geometry.rotateX(-Math.PI / 2)
-  geometry.translate(
-    (minimumX + maximumX) / 2,
-    0,
-    (minimumZ + maximumZ) / 2,
-  )
-
-  const textureData = new Uint8Array(field.width * field.height * 4)
-  const texture = new THREE.DataTexture(
-    textureData,
-    field.width,
-    field.height,
-    THREE.RGBAFormat,
-    THREE.UnsignedByteType,
-  )
-  texture.minFilter = THREE.LinearFilter
-  texture.magFilter = THREE.LinearFilter
-  texture.wrapS = THREE.ClampToEdgeWrapping
-  texture.wrapT = THREE.ClampToEdgeWrapping
-  texture.generateMipmaps = false
-  texture.needsUpdate = true
-
-  return { geometry, texture, textureData }
-}
-
-function deriveCellField(
-  cells: StormCellVisualState[],
-  projection: GeographicProjection,
-): RenderCloudField | null {
-  if (cells.length === 0) return null
-  const width = 56
-  const height = 48
-  const bounds = projection.bounds
-  const density = new Array<number>(width * height).fill(0)
-  const topHeightMeters = new Array<number>(width * height).fill(0)
-
-  for (let row = 0; row < height; row += 1) {
-    const latitude = THREE.MathUtils.lerp(
-      bounds.maxLatitude,
-      bounds.minLatitude,
-      row / (height - 1),
-    )
-    for (let column = 0; column < width; column += 1) {
-      const longitude = THREE.MathUtils.lerp(
-        bounds.minLongitude,
-        bounds.maxLongitude,
-        column / (width - 1),
-      )
-      const [x, northing] = projectGeographicCoordinate([longitude, latitude], projection)
-      const z = -northing
-      let localDensity = 0
-      let localHeight = 0
-
-      cells.forEach((cell) => {
-        const radius = Math.max(0.12, cell.radiusKm / 111.32 * projection.scale)
-        const distance = Math.hypot(x - cell.position[0], z - cell.position[2])
-        const contribution = Math.exp(-0.5 * (distance / (radius * 0.72)) ** 2)
-          * THREE.MathUtils.clamp(cell.intensity, 0, 1)
-        localDensity += contribution
-        localHeight = Math.max(
-          localHeight,
-          THREE.MathUtils.lerp(2_400, 14_000, cell.intensity) * contribution,
-        )
-      })
-
-      const index = row * width + column
-      density[index] = THREE.MathUtils.clamp(localDensity, 0, 1)
-      topHeightMeters[index] = localHeight
-    }
+const debugVertexShader = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
+`
 
-  return {
-    key: `cells-${width}x${height}`,
-    width,
-    height,
-    bounds,
-    density,
-    topHeightMeters,
+const debugFragmentShader = `
+  uniform sampler2D uField;
+  uniform vec3 uLowColor;
+  uniform vec3 uHighColor;
+  uniform float uOpacity;
+  uniform float uGain;
+  varying vec2 vUv;
+  void main() {
+    float value = clamp(texture2D(uField, vUv).r * uGain, 0.0, 1.0);
+    if (value < 0.002) discard;
+    vec3 color = mix(uLowColor, uHighColor, smoothstep(0.04, 0.8, value));
+    gl_FragColor = vec4(color, value * uOpacity);
   }
-}
+`
 
-function focusSatelliteField(
-  field: GOESCloudField,
-  cells: StormCellVisualState[],
-  projection: GeographicProjection,
-): RenderCloudField {
-  const density = new Array<number>(field.density.length).fill(0)
-
-  for (let row = 0; row < field.height; row += 1) {
-    const latitude = THREE.MathUtils.lerp(
-      field.bounds.maxLatitude,
-      field.bounds.minLatitude,
-      row / Math.max(1, field.height - 1),
-    )
-    for (let column = 0; column < field.width; column += 1) {
-      const index = row * field.width + column
-      const sourceDensity = field.density[index]
-      if (sourceDensity <= 0) continue
-
-      const longitude = THREE.MathUtils.lerp(
-        field.bounds.minLongitude,
-        field.bounds.maxLongitude,
-        column / Math.max(1, field.width - 1),
-      )
-      const [x, northing] = projectGeographicCoordinate([longitude, latitude], projection)
-      const z = -northing
-      let electricalInfluence = 0
-
-      cells.forEach((cell) => {
-        const focusRadius = Math.max(
-          0.42,
-          (cell.radiusKm + VISUAL_CONFIG.clouds.electricalFocusBufferKm)
-            / 111.32
-            * projection.scale,
-        )
-        const distance = Math.hypot(x - cell.position[0], z - cell.position[2])
-        const influence = Math.exp(-0.5 * (distance / focusRadius) ** 2)
-          * THREE.MathUtils.lerp(0.7, 1, THREE.MathUtils.clamp(cell.intensity, 0, 1))
-        electricalInfluence = Math.max(electricalInfluence, influence)
-      })
-
-      const focus = cells.length > 0
-        ? THREE.MathUtils.lerp(
-          VISUAL_CONFIG.clouds.unfocusedOpacityScale,
-          1,
-          Math.pow(electricalInfluence, 0.72),
-        )
-        : VISUAL_CONFIG.clouds.unfocusedOpacityScale
-      density[index] = sourceDensity * focus
-    }
-  }
-
-  return {
-    key: `goes-${field.width}x${field.height}`,
-    width: field.width,
-    height: field.height,
-    bounds: field.bounds,
-    density,
-    topHeightMeters: field.topHeightMeters,
-  }
-}
-
-function SatelliteCloudField({
+function FieldPlane({
   field,
-  events,
-  sceneTime,
-  projection,
+  texture,
+  opacity,
+  gain,
+  height,
 }: {
-  field: RenderCloudField
-  events: LightningEvent[]
-  sceneTime: number | null
-  projection: GeographicProjection
+  field: WeatherIntensityField
+  texture: THREE.Texture
+  opacity: number
+  gain: number
+  height: number
 }) {
-  const [resources] = useState(() => createCloudPlaneResources(field, projection))
-  const materialRefs = useRef<Array<THREE.ShaderMaterial | null>>([])
-  const currentDensity = useRef(new Float32Array(field.density))
-  const targetDensity = useRef(new Float32Array(field.density))
-  const currentHeight = useRef(new Float32Array(field.topHeightMeters.map((height) => (
-    THREE.MathUtils.clamp((height - 300) / 15_700, 0, 1)
-  ))))
-  const targetHeight = useRef(new Float32Array(currentHeight.current))
-  const colors = useMemo(() => ({
-    slate: new THREE.Color(VISUAL_CONFIG.colors.cloudSlate),
-    violet: new THREE.Color(VISUAL_CONFIG.colors.cloudViolet),
-    flash: new THREE.Color(0.9, 0.94, 1),
-  }), [])
+  const center = field.sceneBounds.getCenter(new THREE.Vector2())
+  const uniforms = useMemo(() => ({
+    uField: { value: texture },
+    uLowColor: { value: new THREE.Color(VISUAL_CONFIG.colors.activityDeepBlue) },
+    uHighColor: { value: new THREE.Color(VISUAL_CONFIG.colors.activityCyan) },
+    uOpacity: { value: opacity },
+    uGain: { value: gain },
+  }), [gain, opacity, texture])
+  return (
+    <mesh
+      position={[center.x, height, center.y]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      scale={[field.sceneSize.x, field.sceneSize.y, 1]}
+      renderOrder={5}
+    >
+      <planeGeometry args={[1, 1]} />
+      <shaderMaterial
+        vertexShader={debugVertexShader}
+        fragmentShader={debugFragmentShader}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        side={THREE.DoubleSide}
+        toneMapped={false}
+      />
+    </mesh>
+  )
+}
 
-  useEffect(() => () => {
-    resources.geometry.dispose()
-    resources.texture.dispose()
-  }, [resources])
+function CloudVolume({ field, events, sceneTime, quality }: CloudVolumeProps) {
+  const mesh = useRef<THREE.Mesh>(null)
+  const material = useRef<THREE.ShaderMaterial>(null)
+  const camera = useThree((state) => state.camera)
+  const center = field.sceneBounds.getCenter(new THREE.Vector2())
+  const maximumWorldHeight = VISUAL_CONFIG.clouds.field.maximumWorldHeight
+  const flashPositions = useMemo(
+    () => Array.from({ length: MAX_INTERNAL_FLASHES }, () => new THREE.Vector3(99, 99, 99)),
+    [],
+  )
+  const flashStrengths = useMemo(() => new Float32Array(MAX_INTERNAL_FLASHES), [])
+  const uniforms = useMemo(() => ({
+    uSmoothedField: { value: field.smoothedTexture },
+    uCloudMask: { value: field.maskTexture },
+    uCameraLocal: { value: new THREE.Vector3() },
+    uModelMatrix: { value: new THREE.Matrix4() },
+    uSlateColor: { value: new THREE.Color(VISUAL_CONFIG.colors.cloudSlate) },
+    uVioletColor: { value: new THREE.Color(VISUAL_CONFIG.colors.cloudViolet) },
+    uFlashColor: { value: new THREE.Color(0.9, 0.94, 1) },
+    uFlashPositions: { value: flashPositions },
+    uFlashStrengths: { value: flashStrengths },
+    uTime: { value: 0 },
+    uDensity: { value: VISUAL_CONFIG.clouds.raymarch.density },
+    uBrightness: { value: VISUAL_CONFIG.clouds.raymarch.brightness },
+    uOpacity: { value: VISUAL_CONFIG.clouds.raymarch.opacity },
+    uExtinction: { value: VISUAL_CONFIG.clouds.raymarch.extinction },
+    uErosion: { value: VISUAL_CONFIG.clouds.field.edgeErosion },
+    uDetailScale: { value: VISUAL_CONFIG.clouds.raymarch.detailScale },
+    uMaximumHeight: { value: VISUAL_CONFIG.clouds.field.maximumHeightFraction },
+    uLightningRadius: { value: VISUAL_CONFIG.clouds.raymarch.lightningIlluminationRadius },
+    uLightningScattering: { value: VISUAL_CONFIG.clouds.raymarch.lightningScatteringStrength },
+    uRaySteps: { value: VISUAL_CONFIG.clouds.quality[quality].raySteps },
+  }), [field, flashPositions, flashStrengths, quality])
 
-  useEffect(() => {
-    targetDensity.current = new Float32Array(field.density)
-    targetHeight.current = new Float32Array(field.topHeightMeters.map((height) => (
-      THREE.MathUtils.clamp((height - 300) / 15_700, 0, 1)
-    )))
-  }, [field.density, field.topHeightMeters])
-
-  useFrame((_, delta) => {
-    const density = currentDensity.current
-    const heights = currentHeight.current
-    const densityTarget = targetDensity.current
-    const heightTarget = targetHeight.current
-    const blend = 1 - Math.exp(-VISUAL_CONFIG.clouds.dataTransitionSpeed * delta)
-
-    for (let index = 0; index < density.length; index += 1) {
-      density[index] += (densityTarget[index] - density[index]) * blend
-      heights[index] += (heightTarget[index] - heights[index]) * blend
-    }
+  useFrame((state) => {
+    const currentMesh = mesh.current
+    const currentMaterial = material.current
+    if (!currentMesh || !currentMaterial) return
+    currentMaterial.uniforms.uTime.value = state.clock.getElapsedTime()
+    currentMesh.worldToLocal(currentMaterial.uniforms.uCameraLocal.value.copy(camera.position))
+    currentMaterial.uniforms.uModelMatrix.value.copy(currentMesh.matrixWorld)
 
     const now = sceneTime ?? performance.now()
-    let flash = 0
-    let flashPosition = new THREE.Vector3(0, 0, 0)
-    events.forEach((event) => {
+    flashStrengths.fill(0)
+    let flashIndex = 0
+    for (let index = events.length - 1; index >= 0 && flashIndex < MAX_INTERNAL_FLASHES; index -= 1) {
+      const event = events[index]
       const age = now - event.createdAt
-      if (age < 0 || age > VISUAL_CONFIG.clouds.flashDurationMs) return
-      const life = 1 - age / VISUAL_CONFIG.clouds.flashDurationMs
-      const strength = Math.pow(life, 3) * getLightningIntensity(event)
-      if (strength > flash) {
-        flash = strength
-        flashPosition = new THREE.Vector3(...event.position)
-      }
-    })
-
-    for (let row = 0; row < field.height; row += 1) {
-      for (let column = 0; column < field.width; column += 1) {
-        const sourceIndex = row * field.width + column
-        const textureRow = field.height - 1 - row
-        const textureIndex = (textureRow * field.width + column) * 4
-        resources.textureData[textureIndex] = Math.round(
-          THREE.MathUtils.clamp(density[sourceIndex], 0, 1) * 255,
-        )
-        resources.textureData[textureIndex + 1] = Math.round(
-          THREE.MathUtils.clamp(heights[sourceIndex], 0, 1) * 255,
-        )
-        resources.textureData[textureIndex + 2] = 0
-        resources.textureData[textureIndex + 3] = 255
-      }
+      if (age < 0 || age > VISUAL_CONFIG.clouds.flashDurationMs) continue
+      const [x, y, z] = event.position
+      const intensity = getLightningIntensity(event)
+      if (![x, y, z, intensity].every(Number.isFinite)) continue
+      const lifetime = 1 - age / VISUAL_CONFIG.clouds.flashDurationMs
+      flashPositions[flashIndex].set(x, y, z)
+      flashStrengths[flashIndex] = lifetime * lifetime
+        * intensity
+        * VISUAL_CONFIG.clouds.internalFlashIntensity
+      flashIndex += 1
     }
-    resources.texture.needsUpdate = true
-
-    materialRefs.current.forEach((material) => {
-      if (!material) return
-      material.uniforms.uFlash.value = flash * VISUAL_CONFIG.clouds.internalFlashIntensity
-      material.uniforms.uFlashPosition.value.copy(flashPosition)
-    })
   })
 
   return (
-    <group renderOrder={4}>
-      {CLOUD_LAYERS.map((layer, index) => (
-        <mesh
-          key={layer.heightFactor}
-          geometry={resources.geometry}
-          position={[0, VISUAL_CONFIG.clouds.layerHeight + index * VISUAL_CONFIG.clouds.verticalSpread, 0]}
-          frustumCulled={false}
-          renderOrder={4 + index}
-        >
-          <shaderMaterial
-            ref={(material) => { materialRefs.current[index] = material }}
-            vertexShader={cloudVertexShader}
-            fragmentShader={cloudFragmentShader}
-            uniforms={{
-              uCloudMap: { value: resources.texture },
-              uSlateColor: { value: colors.slate },
-              uVioletColor: { value: colors.violet },
-              uFlashColor: { value: colors.flash },
-              uOpacity: {
-                value: VISUAL_CONFIG.clouds.fieldOpacity * layer.opacityFactor,
-              },
-              uThreshold: { value: VISUAL_CONFIG.clouds.fieldThreshold },
-              uThickness: { value: VISUAL_CONFIG.clouds.thickness },
-              uVerticalScale: { value: VISUAL_CONFIG.clouds.verticalScale },
-              uLayerFactor: { value: layer.heightFactor },
-              uFlashPosition: { value: new THREE.Vector3() },
-              uFlash: { value: 0 },
-            }}
-            transparent
-            depthWrite={false}
-            depthTest
-            side={THREE.DoubleSide}
-            blending={THREE.NormalBlending}
-            toneMapped
-          />
-        </mesh>
-      ))}
-    </group>
+    <mesh
+      ref={mesh}
+      position={[
+        center.x,
+        VISUAL_CONFIG.clouds.field.baseHeight + maximumWorldHeight * 0.5,
+        center.y,
+      ]}
+      scale={[field.sceneSize.x, maximumWorldHeight, field.sceneSize.y]}
+      frustumCulled
+      renderOrder={4}
+    >
+      <boxGeometry args={[1, 1, 1]} />
+      <shaderMaterial
+        key="weather-field-cloud-volume-v1"
+        ref={material}
+        vertexShader={volumeVertexShader}
+        fragmentShader={volumeFragmentShader}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        depthTest
+        side={THREE.BackSide}
+        blending={THREE.NormalBlending}
+        toneMapped
+      />
+    </mesh>
   )
 }
 
+function debugTexture(field: WeatherIntensityField, mode: CloudFieldDebugMode) {
+  if (mode === 'raw') return field.rawTexture
+  if (mode === 'smoothed') return field.smoothedTexture
+  return field.maskTexture
+}
+
+function debugGain(mode: CloudFieldDebugMode) {
+  if (mode === 'raw') return 1.8
+  if (mode === 'smoothed') return 8
+  return 1
+}
+
 export function CloudLayer({
-  cells,
   events,
   sceneTime,
-  field,
-  projection = FLORIDA_PROJECTION,
+  quality,
+  projection,
+  debugMode = 'off',
+  supplementalSources = EMPTY_WEATHER_SOURCES,
 }: CloudLayerProps) {
-  const derivedField = useMemo(() => deriveCellField(cells, projection), [cells, projection])
-  const renderField = useMemo<RenderCloudField | null>(() => {
-    if (!field) return derivedField
-    return focusSatelliteField(field, cells, projection)
-  }, [cells, derivedField, field, projection])
+  const gl = useThree((state) => state.gl)
+  const paddedBounds = useMemo(() => padGeographicBounds(
+    projection.bounds,
+    VISUAL_CONFIG.clouds.field.paddingFraction,
+  ), [projection])
+  const field = useMemo(() => createWeatherIntensityField(
+    paddedBounds,
+    projection,
+    VISUAL_CONFIG.clouds.field.resolution,
+  ), [paddedBounds, projection])
+  const lightningSource = useMemo(() => createLightningWeatherSource(
+    events,
+    VISUAL_CONFIG.clouds.field.retentionMs,
+    VISUAL_CONFIG.clouds.field.decaySeconds,
+  ), [events])
+  const sources = useMemo<WeatherFieldSource[]>(
+    () => [lightningSource, ...supplementalSources],
+    [lightningSource, supplementalSources],
+  )
+  const lastUpdateAt = useRef(Number.NEGATIVE_INFINITY)
 
-  if (!renderField) return null
+  useEffect(() => {
+    lastUpdateAt.current = Number.NEGATIVE_INFINITY
+    return () => disposeWeatherIntensityField(field)
+  }, [field])
+
+  useFrame(() => {
+    const wallTime = performance.now()
+    if (wallTime - lastUpdateAt.current < VISUAL_CONFIG.clouds.field.updateIntervalMs) return
+    updateWeatherIntensityField(
+      field,
+      sources,
+      sceneTime ?? wallTime,
+      VISUAL_CONFIG.clouds.field,
+    )
+    lastUpdateAt.current = wallTime
+  })
+
+  if (!gl.capabilities.isWebGL2) {
+    return (
+      <FieldPlane
+        field={field}
+        texture={field.maskTexture}
+        opacity={VISUAL_CONFIG.clouds.field.fallbackOpacity}
+        gain={1}
+        height={VISUAL_CONFIG.clouds.field.baseHeight + 0.045}
+      />
+    )
+  }
+
+  const effectiveDebugMode = import.meta.env.DEV ? debugMode : 'off'
+
   return (
-    <SatelliteCloudField
-      key={renderField.key}
-      field={renderField}
-      events={events}
-      sceneTime={sceneTime}
-      projection={projection}
-    />
+    <>
+      <CloudVolume field={field} events={events} sceneTime={sceneTime} quality={quality} />
+      {effectiveDebugMode !== 'off' && (
+        <FieldPlane
+          field={field}
+          texture={debugTexture(field, effectiveDebugMode)}
+          opacity={0.78}
+          gain={debugGain(effectiveDebugMode)}
+          height={VISUAL_CONFIG.clouds.field.baseHeight + 0.025}
+        />
+      )}
+    </>
   )
 }

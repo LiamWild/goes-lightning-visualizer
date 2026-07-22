@@ -3,8 +3,9 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { Bloom, EffectComposer } from '@react-three/postprocessing'
 import * as THREE from 'three'
+import type { CloudFieldDebugMode } from '../clouds/weatherIntensityField'
 import type { CountyActivity } from '../counties/countyAggregation'
-import { VISUAL_CONFIG } from '../config/visualConfig'
+import { VISUAL_CONFIG, type CloudQuality } from '../config/visualConfig'
 import { sampleElevationMeters } from '../geography/elevationGrid'
 import { USA_GEOGRAPHY_CONFIG } from '../geography/geographyConfig'
 import { createContiguousUSProjection } from '../geography/nationalProjection'
@@ -17,7 +18,6 @@ import type {
   GeographicCameraPreset,
   ResolvedGeographyConfig,
 } from '../geography/types'
-import type { GOESCloudField } from '../live/useGOESCloudField'
 import type {
   CountyFeatureCollection,
   GeoBoundaryFeatureCollection,
@@ -44,13 +44,15 @@ interface WeatherSceneProps {
   nationalStateActivity?: ReadonlyMap<string, NationalStateActivity>
   selectedState: StateSceneDefinition | null
   stateEvents: LightningEvent[]
+  stateCloudEvents: LightningEvent[]
   countyActivity: CountyActivity[]
   countySelection: CountySelection | null
   stormCells: StormCellVisualState[]
-  cloudField: GOESCloudField | null
+  cloudDebugMode: CloudFieldDebugMode
   sceneTime: number | null
   sampleEpochTime: number
   cloudsEnabled: boolean
+  cloudQuality: CloudQuality
   resetViewRequest: number
   onStateHover: (selection: NationalStateSelection | null) => void
   onStateSelect: (selection: NationalStateSelection) => void
@@ -202,13 +204,15 @@ function SceneContents(props: WeatherSceneProps) {
     nationalStateActivity,
     selectedState,
     stateEvents,
+    stateCloudEvents,
     countyActivity,
     countySelection,
     stormCells,
-    cloudField,
+    cloudDebugMode,
     sceneTime,
     sampleEpochTime,
     cloudsEnabled,
+    cloudQuality,
     resetViewRequest,
     onStateHover,
     onStateSelect,
@@ -297,11 +301,11 @@ function SceneContents(props: WeatherSceneProps) {
           />
           {cloudsEnabled && (
             <CloudLayer
-              cells={stormCells}
-              events={stateEvents}
+              events={stateCloudEvents}
               sceneTime={sceneTime}
-              field={cloudField}
+              quality={cloudQuality}
               projection={selectedState.config.projection}
+              debugMode={cloudDebugMode}
             />
           )}
           {visibleEvents.map((event) => (

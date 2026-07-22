@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CloudFieldDebugMode } from './clouds/weatherIntensityField'
 import { rankCountyActivity, type CountyMetric, type CountyWindow } from './counties/countyAggregation'
 import { useCountyActivity } from './counties/useCountyActivity'
 import { CountyRanking } from './components/CountyRanking'
@@ -9,10 +10,10 @@ import { RegionNavigation } from './components/RegionNavigation'
 import { ReplayTimeline } from './components/ReplayTimeline'
 import { StormRegionRanking } from './components/StormRegionRanking'
 import { WeatherScene } from './components/WeatherScene'
+import { VISUAL_CONFIG, type CloudQuality } from './config/visualConfig'
 import { DEFAULT_SIMULATION_PRESET } from './config/simulationConfig'
 import { useLiveArchive } from './archive/useLiveArchive'
 import { deriveLiveCloudCells } from './live/deriveLiveCloudCells'
-import { useGOESCloudField } from './live/useGOESCloudField'
 import { useLiveStormClusters } from './live/useLiveStormClusters'
 import { useGeographicView } from './geography/useGeographicView'
 import { useStateActivitySummary } from './geography/useStateActivitySummary'
@@ -72,6 +73,8 @@ function App() {
   const [sourceEnabled, setSourceEnabled] = useState(HAS_CONFIGURED_LIVE_SOURCE)
   const [sourceStatus, setSourceStatus] = useState<ConnectionStatus>('offline')
   const [cloudsEnabled, setCloudsEnabled] = useState(true)
+  const [cloudQuality, setCloudQuality] = useState<CloudQuality>('medium')
+  const [cloudDebugMode, setCloudDebugMode] = useState<CloudFieldDebugMode>('off')
   const [stormCells, setStormCells] = useState<StormCellVisualState[]>([])
   const [simulationPreset, setSimulationPreset] = useState<SimulationPresetId>(DEFAULT_SIMULATION_PRESET)
   const [recordedPlaybackSpeed, setRecordedPlaybackSpeed] = useState<SourcePlaybackSpeed>(1)
@@ -102,7 +105,6 @@ function App() {
     return feature ? stateFeatureCollection(feature) : null
   }, [geographicView.nationalStates])
   const archiveEnabled = sourceMode === 'live' && sourceEnabled
-  const liveCloudField = useGOESCloudField(archiveEnabled, LIVE_API_BASE_URL)
   const liveStormClusters = useLiveStormClusters(archiveEnabled, LIVE_API_BASE_URL)
   const sourceStormCells = sourceMode === 'live' ? liveStormClusters : stormCells
   const {
@@ -144,6 +146,25 @@ function App() {
     if (!selected) return []
     return filterEventsForRegion(countyEvents, selected.boundary, selected.config)
   }, [countyEvents, geographicView.selectedState])
+  const cloudHistoryEvents = useMemo(() => {
+    const minimumTime = timelineTime - VISUAL_CONFIG.clouds.field.retentionMs
+    const candidates = sourceMode === 'live'
+      ? [...archivedEvents, ...countyEvents]
+      : countyEvents
+    const uniqueEvents = new Map<string, LightningEvent>()
+
+    candidates.forEach((event) => {
+      if (event.createdAt < minimumTime || event.createdAt > timelineTime) return
+      uniqueEvents.set(event.id, event)
+    })
+
+    return [...uniqueEvents.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }, [archivedEvents, countyEvents, sourceMode, timelineTime])
+  const regionalCloudEvents = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    return filterEventsForRegion(cloudHistoryEvents, selected.boundary, selected.config)
+  }, [cloudHistoryEvents, geographicView.selectedState])
   const countyActivity = useCountyActivity(countyBoundaries, stateCountyEvents, timelineTime)
   const countyRanking = useMemo(() => (
     rankCountyActivity(countyActivity, countyWindow, countyMetric)
@@ -162,6 +183,15 @@ function App() {
       selected.elevationGrid,
     )
   }, [geographicView.selectedState, regionalDisplayEvents])
+  const stateCloudEvents = useMemo(() => {
+    const selected = geographicView.selectedState
+    if (!selected) return []
+    return projectEventsForRegion(
+      regionalCloudEvents,
+      selected.config,
+      selected.elevationGrid,
+    )
+  }, [geographicView.selectedState, regionalCloudEvents])
   const stateStormCells = useMemo(() => {
     const selected = geographicView.selectedState
     if (!selected) return []
@@ -183,7 +213,7 @@ function App() {
   ])
 
   useEffect(() => {
-    if (!archiveEnabled || replayMode === 'live' || replayMode === 'catching-up') return
+    if (!archiveEnabled) return
     void ensureArchiveWindow(timelineEpochTime)
   }, [archiveEnabled, ensureArchiveWindow, replayMode, timelineEpochTime])
 
@@ -374,19 +404,15 @@ function App() {
         nationalStateActivity={nationalStateActivity}
         selectedState={geographicView.selectedState}
         stateEvents={stateEvents}
+        stateCloudEvents={stateCloudEvents}
         countyActivity={countyActivity}
         countySelection={countySelection}
         stormCells={stateStormCells}
-        cloudField={
-          isFloridaDetail
-            && sourceMode === 'live'
-            && (replayMode === 'live' || replayMode === 'catching-up')
-            ? liveCloudField
-            : null
-        }
         sceneTime={sceneTime}
         sampleEpochTime={timelineEpochTime}
         cloudsEnabled={cloudsEnabled}
+        cloudQuality={cloudQuality}
+        cloudDebugMode={cloudDebugMode}
         resetViewRequest={resetViewRequest}
         onStateHover={setHoveredState}
         onStateSelect={selectState}
@@ -430,6 +456,8 @@ function App() {
         sourceEnabled={sourceEnabled}
         sourceStatus={sourceStatus}
         cloudsEnabled={cloudsEnabled}
+        cloudQuality={cloudQuality}
+        cloudDebugMode={cloudDebugMode}
         simulationPreset={simulationPreset}
         recordedPlaybackSpeed={recordedPlaybackSpeed}
         eventsPerMinute={eventsPerMinute}
@@ -439,6 +467,8 @@ function App() {
         onSourceModeChange={changeSourceMode}
         onToggleSource={() => setSourceEnabled((current) => !current)}
         onToggleClouds={() => setCloudsEnabled((current) => !current)}
+        onCloudQualityChange={setCloudQuality}
+        onCloudDebugModeChange={setCloudDebugMode}
         onPresetChange={setSimulationPreset}
         onRecordedPlaybackSpeedChange={setRecordedPlaybackSpeed}
         onClearEvents={clearEvents}

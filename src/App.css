@@ -402,6 +402,8 @@
 .source-select,
 .preset-select,
 .recorded-speed-select,
+.cloud-quality-select,
+.cloud-debug-select,
 .simulation-toggle,
 .cloud-toggle,
 .clear-events,
@@ -425,14 +427,18 @@
 
 .source-select,
 .preset-select,
-.recorded-speed-select {
+.recorded-speed-select,
+.cloud-quality-select,
+.cloud-debug-select {
   color-scheme: dark;
   padding-right: 14px;
 }
 
 .source-select option,
 .preset-select option,
-.recorded-speed-select option {
+.recorded-speed-select option,
+.cloud-quality-select option,
+.cloud-debug-select option {
   color: #22221f;
   background: #deddd7;
 }
@@ -440,6 +446,8 @@
 .source-select:hover,
 .preset-select:hover,
 .recorded-speed-select:hover,
+.cloud-quality-select:hover,
+.cloud-debug-select:hover,
 .simulation-toggle:hover,
 .cloud-toggle:hover,
 .clear-events:hover,
@@ -451,6 +459,8 @@
 .source-select:focus-visible,
 .preset-select:focus-visible,
 .recorded-speed-select:focus-visible,
+.cloud-quality-select:focus-visible,
+.cloud-debug-select:focus-visible,
 .simulation-toggle:focus-visible,
 .cloud-toggle:focus-visible,
 .clear-events:focus-visible,

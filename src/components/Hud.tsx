@@ -1,4 +1,6 @@
 import { SIMULATION_PRESETS } from '../config/simulationConfig'
+import { CLOUD_QUALITY, type CloudQuality } from '../config/visualConfig'
+import type { CloudFieldDebugMode } from '../clouds/weatherIntensityField'
 import type { SourcePlaybackSpeed } from '../sources/RecordedLightningSource'
 import type { ConnectionStatus } from '../sources/types'
 import type { LiveProviderHealth } from '../live/liveProviderHealth'
@@ -17,6 +19,8 @@ interface HudProps {
   sourceEnabled: boolean
   sourceStatus: ConnectionStatus
   cloudsEnabled: boolean
+  cloudQuality: CloudQuality
+  cloudDebugMode: CloudFieldDebugMode
   simulationPreset: SimulationPresetId
   recordedPlaybackSpeed: SourcePlaybackSpeed
   eventsPerMinute: number
@@ -26,6 +30,8 @@ interface HudProps {
   onSourceModeChange: (source: LightningSourceId) => void
   onToggleSource: () => void
   onToggleClouds: () => void
+  onCloudQualityChange: (quality: CloudQuality) => void
+  onCloudDebugModeChange: (mode: CloudFieldDebugMode) => void
   onPresetChange: (preset: SimulationPresetId) => void
   onRecordedPlaybackSpeedChange: (speed: SourcePlaybackSpeed) => void
   onClearEvents: () => void
@@ -38,6 +44,8 @@ export function Hud({
   sourceEnabled,
   sourceStatus,
   cloudsEnabled,
+  cloudQuality,
+  cloudDebugMode,
   simulationPreset,
   recordedPlaybackSpeed,
   eventsPerMinute,
@@ -47,6 +55,8 @@ export function Hud({
   onSourceModeChange,
   onToggleSource,
   onToggleClouds,
+  onCloudQualityChange,
+  onCloudDebugModeChange,
   onPresetChange,
   onRecordedPlaybackSpeedChange,
   onClearEvents,
@@ -145,6 +155,31 @@ export function Hud({
             >
               clouds {cloudsEnabled ? 'on' : 'off'}
             </button>
+            <select
+              className="cloud-quality-select"
+              aria-label="Cloud quality"
+              value={cloudQuality}
+              onChange={(event) => onCloudQualityChange(event.target.value as CloudQuality)}
+            >
+              {Object.entries(CLOUD_QUALITY).map(([id, option]) => (
+                <option key={id} value={id}>{option.label} clouds</option>
+              ))}
+            </select>
+            {import.meta.env.DEV && (
+              <select
+                className="cloud-debug-select"
+                aria-label="Cloud field debug view"
+                value={cloudDebugMode}
+                onChange={(event) => (
+                  onCloudDebugModeChange(event.target.value as CloudFieldDebugMode)
+                )}
+              >
+                <option value="off">Cloud debug off</option>
+                <option value="raw">Raw intensity field</option>
+                <option value="smoothed">Smoothed field</option>
+                <option value="mask">Final cloud mask</option>
+              </select>
+            )}
             <button type="button" className="clear-events" onClick={onClearEvents}>
               clear events
             </button>

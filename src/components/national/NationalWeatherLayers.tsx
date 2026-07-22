@@ -103,10 +103,14 @@ export function NationalCloudLayer({
         elevationSampler,
         terrainVerticalScale,
       )
-      scratch.position.set(x, groundY + 0.2 + cell.intensity * 0.06, z)
+      scratch.position.set(
+        x,
+        groundY + VISUAL_CONFIG.clouds.layerHeight * 0.58 + cell.intensity * 0.08,
+        z,
+      )
       scratch.scale.set(
         0.34 + cell.intensity * 0.4,
-        0.045 + cell.intensity * 0.045,
+        VISUAL_CONFIG.clouds.thickness * (0.46 + cell.intensity * 0.54),
         0.25 + cell.intensity * 0.3,
       )
       scratch.matrix.compose(scratch.position, scratch.rotation, scratch.scale)
@@ -130,9 +134,9 @@ export function NationalCloudLayer({
       <meshStandardMaterial
         color={VISUAL_CONFIG.colors.cloudSlate}
         emissive={VISUAL_CONFIG.colors.cloudViolet}
-        emissiveIntensity={0.045}
+        emissiveIntensity={0.18}
         transparent
-        opacity={0.075}
+        opacity={VISUAL_CONFIG.clouds.opacity}
         depthWrite={false}
         roughness={1}
         vertexColors
