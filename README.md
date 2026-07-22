@@ -71,7 +71,7 @@ While NOAA GLM mode is running, the backend keeps a rolling 24-hour SQLite archi
 
 Live mode also reads `GET /clusters` every five seconds. The backend groups recent GLM flashes into temporary, tracked electrical regions; those regions drive cloud placement, broad surface illumination, and the minimal top-three live ranking. They describe observed lightning activity only, not official storm cells or severity.
 
-Clouds in Live mode come from a separate `GET /clouds/current` pipeline. The backend pairs public GOES-19 ABI Band 13 infrared imagery with the CONUS Cloud Top Height product, crops it to Florida plus a narrow coastal buffer, and sends a compact density/height field to the scene. The frontend smoothly interpolates that real satellite footprint between scans; GLM flashes only provide the brief internal lighting. Simulated and recorded modes retain a data-compatible procedural fallback.
+Clouds are generated from a bounded history of recent lightning activity. The frontend builds a smoothed weather-intensity field from those observations, then uses that field to drive the volumetric cloud renderer. GOES ABI cloud processing remains an experimental backend capability, but it is not currently connected to the frontend.
 
 For free near-real-time events, run the backend with `LIGHTNING_MODE=real` and `LIGHTNING_REAL_PROVIDER=goes-glm`. It reads public GOES-19 GLM Level 2 files without credentials. Xweather remains available by selecting `LIGHTNING_REAL_PROVIDER=xweather` and setting its server-only credentials. See the backend README for setup and the important GLM location-accuracy caveat.
 
