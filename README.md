@@ -1,8 +1,8 @@
 # GOES Lightning Visualizer
 
-<!-- Add docs/images/app-overview.png before publishing -->
-
 An interactive United States lightning visualizer. A FastAPI backend ingests NOAA GOES-19 GLM lightning data from AWS Open Data, normalizes and streams events over WebSockets, and a React/Three.js frontend renders the live scene.
+
+![GOES Lightning Visualizer showing simulated lightning activity over Florida](docs/images/app-overview.png)
 
 > This project is actively in development. It is a portfolio project, not an operational weather or safety product.
 
