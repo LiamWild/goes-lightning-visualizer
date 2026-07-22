@@ -12,13 +12,20 @@ lerna-debug.log*
 .env
 .env.*
 !.env.example
+.envrc
 backend/.env
 backend/.env.*
 !backend/.env.example
 
 node_modules
+.venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 backend/.venv
 backend/python_packages
 backend/python_glm_packages
@@ -27,7 +34,13 @@ backend/data/*.sqlite3-shm
 backend/data/*.sqlite3-wal
 dist
 dist-ssr
+coverage/
+build/
 *.local
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Editor directories and files
 .vscode/*

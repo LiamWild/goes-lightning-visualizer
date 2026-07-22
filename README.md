@@ -1,130 +1,94 @@
-# United States Lightning Field
+# GOES Lightning Visualizer
 
-An atmospheric, interactive lightning visualizer built with Vite, React, TypeScript, Three.js, React Three Fiber, and Drei. It opens on a sourced 3D terrain view of the contiguous United States; hover and select any state to enter a higher-resolution detail view. Florida currently includes the complete county, city-label, satellite-cloud, and activity-ranking treatment, while other states use the reusable terrain, outline, and live-activity renderer.
+<!-- Add docs/images/app-overview.png before publishing -->
 
-## Easiest way to run it on Windows
+An interactive United States lightning visualizer. A FastAPI backend ingests NOAA GOES-19 GLM lightning data from AWS Open Data, normalizes and streams events over WebSockets, and a React/Three.js frontend renders the live scene.
 
-Double-click **`RUN WEATHER APP.cmd`** in the project folder. On the first run it installs any missing frontend or backend packages. It then starts both services, waits until they are healthy, and opens the live map in your browser. On later runs it starts immediately; if the app is already running, it simply opens it again.
+> This project is actively in development. It is a portfolio project, not an operational weather or safety product.
 
-Double-click **`STOP WEATHER APP.cmd`** when you want to stop both services.
+## Current features
 
-The lowercase `start-weatherapp.cmd` and `stop-weatherapp.cmd` launchers remain available for compatibility.
+- Live GOES GLM lightning ingestion, plus simulated and recorded modes
+- WebSocket event streaming with validation, malformed-event rejection, deduplication, and retry/reconnection behavior
+- Provider health and latency diagnostics
+- National, state, and county navigation
+- A rolling archive and live activity summaries
+- Event-driven volumetric clouds generated from a bounded history of recent lightning activity
 
-Before the first run, install Node.js with Corepack enabled (so `pnpm` is available) and Python 3. The launcher looks for `pnpm` on `PATH`, then the Windows `py -3` launcher, then `python` on `PATH`; it does not install these tools globally.
+## Tech stack
 
-From PowerShell, the equivalent commands are:
+React, TypeScript, Three.js / React Three Fiber, Python, FastAPI, WebSockets, and AWS Open Data.
 
-```powershell
-.\scripts\run-local.ps1 -OpenBrowser
-.\scripts\stop-local.ps1
+## Architecture
+
+```mermaid
+flowchart LR
+  A["NOAA GOES-19 GLM / AWS Open Data"] --> B["Python provider and normalization"]
+  B --> C["Validation, deduplication, and archive"]
+  C --> D["FastAPI and WebSocket"]
+  D --> E["React, TypeScript, and Three.js"]
 ```
 
-The launcher uses NOAA GOES GLM mode by default. It writes service output to `logs/` and records only the processes it started in `.weatherapp-local.json`, so the stop script does not terminate unrelated Node or Python processes.
+## Run locally
 
-The national and state boundaries are derived from the U.S. Census Bureau's 2024 Cartographic Boundary Files. Florida's detailed boundary uses the 1:500,000 release; the national overview uses the 1:20,000,000 release. Terrain grids are sampled from Mapzen/AWS Terrain Tiles and can be regenerated with `scripts/generate_terrain_grids.ps1`. Source and regeneration notes are stored beside the local assets.
+### Preferred Windows path
 
-## Install and run
+Install Node.js with Corepack enabled and Python 3 first. Then double-click **`RUN WEATHER APP.cmd`**. It installs project dependencies when needed, creates the backend virtual environment, starts both services, and opens the app. Use **`STOP WEATHER APP.cmd`** to stop the services.
+
+The launcher uses `pnpm` from `PATH` and then tries `py -3` followed by `python`; it does not install system tools globally.
+
+### Manual setup (other systems)
+
+Install Node.js, pnpm, and Python 3, then run:
 
 ```bash
 pnpm install
-pnpm dev
-```
 
-Open the local URL printed by Vite. Select a state from the national map; in state detail, click the surface to create a manual test flash. The minimal source controls can switch between simulated, recorded, and live input without changing the renderer. When `VITE_LIGHTNING_WS_URL` is configured, the app starts in Live mode automatically and safely reconnects if the backend is still starting.
-
-The simulated source uses moving storm cells rather than statewide random points. Choose **Quiet**, **Typical summer afternoon**, or **Intense outbreak**. Recorded mode replays `public/data/recorded-lightning.sample.json` with its original event spacing, supports 0.5x–4x speed, and loops for development.
-
-## Run the complete local live pipeline
-
-Install the backend once:
-
-```powershell
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+# Activate the environment for your shell.
 python -m pip install -r requirements.txt
 ```
 
-Create `.env.local` in the project root:
+Create `.env.local` at the repository root:
 
 ```text
 VITE_LIGHTNING_WS_URL=ws://localhost:8000/ws/lightning
 ```
 
-Then use two terminals from the project root:
+Start the backend from `backend/` in one terminal and the frontend from the repository root in another:
 
-```powershell
-# Terminal 1
-cd backend
-.\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+```bash
+# Terminal 1 (backend/)
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-```powershell
-# Terminal 2
+# Terminal 2 (repository root)
 pnpm dev
 ```
 
-Open the Vite URL, select **Live**, and turn the source on. See [`backend/README.md`](backend/README.md) for recorded/simulated backend modes and all environment variables.
+See [backend/README.md](backend/README.md) for backend modes and environment variables.
 
-While NOAA GLM mode is running, the backend keeps a rolling 24-hour SQLite archive. The replay timeline reads its available range, loads only the hour behind the selected time plus a short playback buffer, and continues receiving current WebSocket flashes while replay is paused or playing. Scrub backward, play at 1x, 2x, 4x, or 8x, and select **Live** to return to the current scene.
+## Validation
 
-Live mode also reads `GET /clusters` every five seconds. The backend groups recent GLM flashes into temporary, tracked electrical regions; those regions drive cloud placement, broad surface illumination, and the minimal top-three live ranking. They describe observed lightning activity only, not official storm cells or severity.
+From the repository root on Windows:
 
-Clouds are generated from a bounded history of recent lightning activity. The frontend builds a smoothed weather-intensity field from those observations, then uses that field to drive the volumetric cloud renderer. GOES ABI cloud processing remains an experimental backend capability, but it is not currently connected to the frontend.
-
-For free near-real-time events, run the backend with `LIGHTNING_MODE=real` and `LIGHTNING_REAL_PROVIDER=goes-glm`. It reads public GOES-19 GLM Level 2 files without credentials. Xweather remains available by selecting `LIGHTNING_REAL_PROVIDER=xweather` and setting its server-only credentials. See the backend README for setup and the important GLM location-accuracy caveat.
-
-## Live WebSocket source
-
-Copy `.env.example` to `.env.local` and configure the WebSocket endpoint:
-
-```text
-VITE_LIGHTNING_WS_URL=wss://example.com/lightning
-```
-
-The archive API is derived from the WebSocket origin. If it is hosted elsewhere, set:
-
-```text
-VITE_LIGHTNING_API_URL=https://example.com
-```
-
-Live mode stays safely offline when no URL is configured. When a connection drops it reports `reconnecting` and retries automatically with exponential backoff. Duplicate IDs and malformed payloads are ignored without interrupting the visualization.
-
-The socket may send one JSON event per message or an array of events. Each event uses this payload:
-
-```json
-{
-  "id": "strike-938291",
-  "timestamp": "2026-07-13T21:06:14.382Z",
-  "latitude": 28.52,
-  "longitude": -81.31,
-  "eventType": "cloud_to_ground",
-  "intensity": 0.84,
-  "amperage": -18300,
-  "source": "live"
-}
-```
-
-Required fields are `id`, `timestamp`, `latitude`, and `longitude`. `eventType`, normalized `intensity`, `amperage`, and `source` are optional to third-party producers. The development backend includes `source: "live"`; the client still normalizes the source, converts coordinates into scene space, and records local arrival time after validation.
-
-All three implementations follow the shared `LightningSource` contract:
-
-```ts
-interface LightningSource {
-  readonly name: string
-  readonly source: 'simulated' | 'recorded' | 'live'
-  readonly status: 'offline' | 'connecting' | 'connected' | 'reconnecting'
-  connect(onEvent, onStatus): void
-  disconnect(): void
-}
-```
-
-## Production build
-
-```bash
+```powershell
+pnpm lint
+.\node_modules\.bin\tsc.cmd -b
 pnpm build
-pnpm preview
+cd backend
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The same commands work with npm by replacing `pnpm` with `npm`.
+## Limitations and planned work
+
+- GLM detections are satellite observations, not exact ground-strike coordinates.
+- Clouds are currently inferred from recent lightning activity rather than direct satellite cloud imagery.
+- GOES ABI cloud processing remains an experimental backend capability and is not currently connected to the frontend.
+- Public deployment and further visual refinement are still planned.
+
+## Data sources and attribution
+
+- Lightning observations: NOAA GOES-19 GLM Level 2 data from the public AWS Open Data bucket.
+- State and county boundaries: U.S. Census Bureau TIGERweb; source notes are stored with the checked-in assets in `public/data/`.
+- Terrain grids: derived from Mapzen Terrain Tiles hosted on AWS; see `public/data/terrain-elevation.source.md`. Redistribution terms for the Mapzen-derived terrain still require manual confirmation before publication.
