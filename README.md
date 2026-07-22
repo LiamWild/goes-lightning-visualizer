@@ -2,16 +2,20 @@
 
 An atmospheric, interactive lightning visualizer built with Vite, React, TypeScript, Three.js, React Three Fiber, and Drei. It opens on a sourced 3D terrain view of the contiguous United States; hover and select any state to enter a higher-resolution detail view. Florida currently includes the complete county, city-label, satellite-cloud, and activity-ranking treatment, while other states use the reusable terrain, outline, and live-activity renderer.
 
-## One-command local start (Windows)
+## Easiest way to run it on Windows
 
-Double-click `start-weatherapp.cmd` in the project folder. It starts the FastAPI backend and Vite frontend in the background, selects unused local ports, waits for both services to become healthy, and opens the visualizer in your browser.
+Double-click **`RUN WEATHER APP.cmd`** in the project folder. On the first run it installs any missing frontend or backend packages. It then starts both services, waits until they are healthy, and opens the live map in your browser. On later runs it starts immediately; if the app is already running, it simply opens it again.
 
-To stop both services, double-click `stop-weatherapp.cmd`.
+Double-click **`STOP WEATHER APP.cmd`** when you want to stop both services.
+
+The lowercase `start-weatherapp.cmd` and `stop-weatherapp.cmd` launchers remain available for compatibility.
+
+Before the first run, install Node.js with Corepack enabled (so `pnpm` is available) and Python 3. The launcher looks for `pnpm` on `PATH`, then the Windows `py -3` launcher, then `python` on `PATH`; it does not install these tools globally.
 
 From PowerShell, the equivalent commands are:
 
 ```powershell
-.\scripts\start-local.ps1 -OpenBrowser
+.\scripts\run-local.ps1 -OpenBrowser
 .\scripts\stop-local.ps1
 ```
 

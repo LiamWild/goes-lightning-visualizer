@@ -89,14 +89,7 @@ function Resolve-Pnpm {
         return $command.Source
     }
 
-    $bundledPnpm = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback\pnpm.cmd'
-    if (Test-Path -LiteralPath $bundledPnpm) {
-        $bundledNodeBin = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin'
-        $env:Path = "$bundledNodeBin;$env:Path"
-        return $bundledPnpm
-    }
-
-    throw 'pnpm was not found. Install pnpm or run: npm install -g pnpm'
+    throw 'pnpm was not found. Install Node.js, enable Corepack with "corepack enable", then run this launcher again.'
 }
 
 function Test-PythonRuntime {
@@ -119,8 +112,7 @@ function Test-PythonRuntime {
 
 function Resolve-Python {
     $candidates = @(
-        (Join-Path $backendRoot '.venv\Scripts\python.exe'),
-        (Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe')
+        (Join-Path $backendRoot '.venv\Scripts\python.exe')
     )
 
     $pythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue
@@ -152,14 +144,6 @@ function Stop-StartedProcess {
 
 Normalize-ProcessPath
 
-$bundledNodeBin = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin'
-if (Test-Path -LiteralPath $bundledNodeBin) {
-    $pathSegments = @($env:Path -split ';')
-    if ($pathSegments -notcontains $bundledNodeBin) {
-        $env:Path = "$bundledNodeBin;$env:Path"
-    }
-}
-
 if (Test-Path -LiteralPath $statePath) {
     try {
         $existing = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -171,7 +155,7 @@ if (Test-Path -LiteralPath $statePath) {
             Write-Host 'United States lightning visualizer is already running.' -ForegroundColor Cyan
             Write-Host "App:    $($existing.appUrl)"
             Write-Host "Health: $($existing.healthUrl)"
-            Write-Host 'Stop:   .\scripts\stop-local.ps1'
+            Write-Host 'Stop:   double-click STOP WEATHER APP.cmd'
 
             if ($OpenBrowser) {
                 Start-Process $existing.appUrl
@@ -320,7 +304,7 @@ try {
     Write-Host "App:    $appUrl" -ForegroundColor Cyan
     Write-Host "Health: $healthUrl"
     Write-Host 'Mode:   NOAA GOES GLM (live when NOAA files are available)'
-    Write-Host 'Stop:   .\scripts\stop-local.ps1'
+    Write-Host 'Stop:   double-click STOP WEATHER APP.cmd'
     Write-Host "Logs:   $logsRoot"
 
     if ($OpenBrowser) {
