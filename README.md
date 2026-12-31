@@ -1,5 +1,7 @@
 # GOES Lightning Visualizer
 
+[![CI](https://github.com/LiamWild/goes-lightning-visualizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LiamWild/goes-lightning-visualizer/actions/workflows/ci.yml)
+
 An interactive United States lightning visualizer. A FastAPI backend ingests NOAA GOES-19 GLM lightning data from AWS Open Data, normalizes and streams events over WebSockets, and a React/Three.js frontend renders the live scene.
 
 ![GOES Lightning Visualizer showing simulated lightning activity over Florida](docs/images/app-overview.png)
