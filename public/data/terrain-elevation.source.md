@@ -1,46 +1,49 @@
 # Terrain elevation grids
 
-- **Source:** Mapzen Terrain Tiles, hosted as public data by AWS
-- **Registry:** https://registry.opendata.aws/terrain-tiles/
-- **Tile format:** Terrarium PNG (`elevation-tiles-prod/terrarium`)
-- **Encoding:** `(red * 256 + green + blue / 256) - 32768` meters
-- **Generator:** `scripts/generate_terrain_grids.ps1`
+Terrain elevation and bathymetry are courtesy of NOAA's National Centers for Environmental
+Information (NCEI). The grids use ETOPO 2022 v1 Global Ice Surface at 60 arc-second resolution,
+served by NOAA OceanWatch ERDDAP as dataset `ETOPO_2022_v1_60s`. The source variable `z` is
+height in meters, positive upward, relative to EGM2008 (EPSG:3855). The geographic axes use
+WGS 84 and the service expresses longitude in degrees east from 0 to 360.
+[NOAA ERDDAP data access and metadata](https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.html)
 
-## Sources and credits
+NOAA's parent model citation is NOAA National Centers for Environmental Information (2022),
+*ETOPO 2022 15 Arc-Second Global Relief Model*. The application uses its 60 arc-second product.
+The checked-in grids were generated from ERDDAP responses retrieved on 2026-12-31 UTC.
+[NOAA model DOI](https://doi.org/10.25921/fd45-gt74)
 
-Mapzen's zoom table identifies GMTED2010 for land at zoom 5, SRTM for land in the Florida
-coverage at zoom 7, and NOAA ETOPO1 for ocean bathymetry at both zooms.
-[Mapzen's data sources by zoom](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md#what-is-sourced-at-what-zooms)
+## Generation
 
-- GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. The grid metadata
-  also credits 3DEP (formerly NED). Mapzen lists 3DEP starting at zoom 10, so its direct
-  contribution to these grids is unverified. [Mapzen attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
-- ETOPO1 bathymetry courtesy of the National Centers for Environmental Information, NESDIS,
-  NOAA, U.S. Department of Commerce. U.S. copyright protection does not apply to that NOAA
-  material, and NOAA excludes use for navigation. [NOAA ETOPO1 guidance](https://www.ncei.noaa.gov/sites/default/files/2023-01/Frequently%20Asked%20Questions.pdf#page=1)
+Run from the repository root with PowerShell 7 and network access to NOAA.
 
-## How the grids were made
+```powershell
+pwsh -File ./scripts/generate_terrain_grids.ps1
+```
 
-- `us-contiguous-elevation.json` is a 160 × 84 national overview grid sampled at tile zoom 5.
-- `florida-elevation.json` is a 128 × 128 Florida detail grid sampled at tile zoom 7.
+The script requests the following two JSON subsets of `z`. Each request is limited to the
+regional bounds plus the source cells needed for edge interpolation.
 
-The generator samples Terrarium pixels on regularly spaced longitude and latitude grids,
-clamps elevations to −200 through 4,500 meters, and rounds them to whole meters. It samples
-rectangular bounds that can extend beyond the displayed state outlines. The browser uses
-bilinear interpolation and visual vertical exaggeration. These grids are for visualization.
+| Output | Grid size | ERDDAP subset | Source samples |
+| --- | ---: | --- | ---: |
+| `us-contiguous-elevation.json` | 160 × 84 | [`z[6862:18:8374][14108:21:17594]`](https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.json?z%5B6862:18:8374%5D%5B14108:21:17594%5D) | 14,195 |
+| `florida-elevation.json` | 128 × 128 | [`z[6870:3:7260][16341:3:16800]`](https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.json?z%5B6870:3:7260%5D%5B16341:3:16800%5D) | 20,174 |
 
-## Redistribution status
+For each axis the generator selects a stride no coarser than the output spacing, starting
+at or below the output minimum and extending to or beyond its maximum. It checks the
+returned coordinates and elevations, then bilinearly resamples the subset at evenly spaced
+coordinates including both bounds. The national bounds are 124.85° W to 66.88° W and
+24.39° N to 49.39° N. The Florida bounds are 87.634938° W to 80.031362° W and
+24.521304° N to 31.000888° N.
 
-The AWS registry points to Mapzen's attribution guide for licensing. That guide refers
-users to the individual providers' terms. It describes GMTED2010 and 3DEP as public domain
-and calls for USGS credit and a description of changes to GMTED2010.
-[AWS registry license entry](https://registry.opendata.aws/terrain-tiles/#license) · [Mapzen attribution guide](https://github.com/tilezen/joerd/blob/master/docs/attribution.md#the-fine-print)
+The script clamps the interpolated elevations to −200 through 4,500 meters, rounds to the
+nearest integer with ties to even, and writes schema version 1 JSON. Elevations are stored
+in north-to-south rows with columns from west to east. The browser loads the bundled JSON
+and applies its existing interpolation and vertical exaggeration.
 
-**Open before publication.** The checked-in grids identify Mapzen and record generation time, and
-the generator uses a tile cache. There is no saved tile version, original access date, or
-source raster manifest. Confirm the source mix for the sampled bounds, including any
-cross-border inputs, and apply the terms for any additional contributors. Mapzen's SRTM
-section cites a copyright assertion for products covered by the original specifications
-when distributed outside the U.S. Confirm the applicable SRTM release and its terms before
-making the grids or a build containing them publicly available.
-[Source provenance guidance](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md#footprints-database) · [Mapzen SRTM notes](https://github.com/tilezen/joerd/blob/master/docs/attribution.md#srtm)
+## Redistribution
+
+The ERDDAP dataset permits free use and redistribution. NOAA's ETOPO 2022 catalog metadata
+identifies the data as CC0 1.0. NOAA excludes use for navigation, and the resampled grids are
+intended for visualization.
+[ERDDAP dataset terms](https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.html) ·
+[NOAA NCEI catalog terms](https://www.ncei.noaa.gov/metadata/geoportal/rest/metadata/item/gov.noaa.ngdc.mgg.dem%3Aetopo_2022/html)

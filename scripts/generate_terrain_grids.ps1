@@ -1,23 +1,19 @@
 param(
-  [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\public\data')
+  [string]$OutputDirectory = (Join-Path $PSScriptRoot '..' 'public' 'data')
 )
+
+#Requires -Version 7.0
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Add-Type -AssemblyName System.Drawing
 
-$tileSize = 256
-$tileCache = @{}
-$temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) 'weatherapp-mapzen-terrain'
-New-Item -ItemType Directory -Force -Path $temporaryDirectory | Out-Null
-New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-
+$datasetUrl = 'https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s'
+$cellsPerDegree = 60
 $grids = @(
   [pscustomobject]@{
     FileName = 'us-contiguous-elevation.json'
     Width = 160
     Height = 84
-    Zoom = 5
     MinLongitude = -124.85
     MaxLongitude = -66.88
     MinLatitude = 24.39
@@ -27,7 +23,6 @@ $grids = @(
     FileName = 'florida-elevation.json'
     Width = 128
     Height = 128
-    Zoom = 7
     MinLongitude = -87.634938
     MaxLongitude = -80.031362
     MinLatitude = 24.521304
@@ -35,115 +30,115 @@ $grids = @(
   }
 )
 
-function Get-WebMercatorCoordinate {
+function Get-SubsetAxis {
   param(
-    [double]$Longitude,
-    [double]$Latitude,
-    [int]$Zoom
+    [double]$Minimum,
+    [double]$Maximum,
+    [int]$OutputCount
   )
 
-  $tileCount = [math]::Pow(2, $Zoom)
-  $latitudeRadians = $Latitude * [math]::PI / 180
+  # ERDDAP axes are registered at cell centers, half a cell from the grid edges.
+  $first = [int][math]::Floor($Minimum * $cellsPerDegree - 0.5)
+  $stride = [int][math]::Max(1, [math]::Floor(
+    ($Maximum - $Minimum) * $cellsPerDegree / ($OutputCount - 1)
+  ))
+  $intervals = [int][math]::Ceiling(($Maximum * $cellsPerDegree - 0.5 - $first) / $stride)
+  $last = $first + $intervals * $stride
+
   return [pscustomobject]@{
-    X = (($Longitude + 180) / 360) * $tileCount
-    Y = (1 - [math]::Log([math]::Tan($latitudeRadians) + 1 / [math]::Cos($latitudeRadians)) / [math]::PI) / 2 * $tileCount
+    First = $first
+    Stride = $stride
+    Count = $intervals + 1
+    Slice = "${first}:${stride}:${last}"
   }
 }
 
-function Get-TerrainTile {
-  param(
-    [int]$Zoom,
-    [int]$X,
-    [int]$Y
-  )
+function Get-TerrainGrid {
+  param($Grid)
 
-  $cacheKey = "$Zoom/$X/$Y"
-  if ($tileCache.ContainsKey($cacheKey)) {
-    return $tileCache[$cacheKey]
+  # Latitude is ascending from -90 degrees. NOAA serves longitude on the 0–360 axis.
+  $latitudeAxis = Get-SubsetAxis ($Grid.MinLatitude + 90) ($Grid.MaxLatitude + 90) $Grid.Height
+  $longitudeAxis = Get-SubsetAxis ($Grid.MinLongitude + 360) ($Grid.MaxLongitude + 360) $Grid.Width
+  $queryUrl = "${datasetUrl}.json?z[$($latitudeAxis.Slice)][$($longitudeAxis.Slice)]"
+  Write-Host "Fetching $queryUrl"
+  $table = (Invoke-RestMethod -Uri $queryUrl -TimeoutSec 90).table
+  if (($table.columnNames -join ',') -cne 'latitude,longitude,z' -or
+      ($table.columnUnits -join ',') -cne 'degrees_north,degrees_east,meters' -or
+      $table.rows.Count -ne $latitudeAxis.Count * $longitudeAxis.Count) {
+    throw "Unexpected NOAA grid layout for $($Grid.FileName)"
   }
 
-  $path = Join-Path $temporaryDirectory "$Zoom-$X-$Y.png"
-  if (-not (Test-Path -LiteralPath $path)) {
-    $url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/$Zoom/$X/$Y.png"
-    Invoke-WebRequest -Uri $url -OutFile $path
-  }
-
-  $bitmap = [System.Drawing.Bitmap]::FromFile($path)
-  $tileCache[$cacheKey] = $bitmap
-  return $bitmap
-}
-
-function Get-ElevationMeters {
-  param(
-    [double]$Longitude,
-    [double]$Latitude,
-    [int]$Zoom
-  )
-
-  $coordinate = Get-WebMercatorCoordinate -Longitude $Longitude -Latitude $Latitude -Zoom $Zoom
-  $tileX = [math]::Floor($coordinate.X)
-  $tileY = [math]::Floor($coordinate.Y)
-  $pixelX = [math]::Min($tileSize - 1, [math]::Floor(($coordinate.X - $tileX) * $tileSize))
-  $pixelY = [math]::Min($tileSize - 1, [math]::Floor(($coordinate.Y - $tileY) * $tileSize))
-  $bitmap = Get-TerrainTile -Zoom $Zoom -X $tileX -Y $tileY
-  $color = $bitmap.GetPixel($pixelX, $pixelY)
-  $elevation = $color.R * 256 + $color.G + $color.B / 256 - 32768
-
-  # Extreme bathymetry outside the state masks is unnecessary and reduces JSON compressibility.
-  return [math]::Round([math]::Max(-200, [math]::Min(4500, $elevation)))
-}
-
-try {
-  foreach ($grid in $grids) {
-    $elevations = [System.Collections.Generic.List[int]]::new($grid.Width * $grid.Height)
-    $minimumElevation = [int]::MaxValue
-    $maximumElevation = [int]::MinValue
-
-    for ($row = 0; $row -lt $grid.Height; $row += 1) {
-      $rowProgress = if ($grid.Height -eq 1) { 0 } else { $row / ($grid.Height - 1) }
-      $latitude = $grid.MaxLatitude - ($grid.MaxLatitude - $grid.MinLatitude) * $rowProgress
-
-      for ($column = 0; $column -lt $grid.Width; $column += 1) {
-        $columnProgress = if ($grid.Width -eq 1) { 0 } else { $column / ($grid.Width - 1) }
-        $longitude = $grid.MinLongitude + ($grid.MaxLongitude - $grid.MinLongitude) * $columnProgress
-        $elevation = Get-ElevationMeters -Longitude $longitude -Latitude $latitude -Zoom $grid.Zoom
-        $elevations.Add($elevation)
-        $minimumElevation = [math]::Min($minimumElevation, $elevation)
-        $maximumElevation = [math]::Max($maximumElevation, $elevation)
+  $samples = [double[]]::new($table.rows.Count)
+  for ($row = 0; $row -lt $latitudeAxis.Count; $row += 1) {
+    $expectedLatitude = ($latitudeAxis.First + $row * $latitudeAxis.Stride + 0.5) / $cellsPerDegree - 90
+    for ($column = 0; $column -lt $longitudeAxis.Count; $column += 1) {
+      $index = $row * $longitudeAxis.Count + $column
+      $expectedLongitude = ($longitudeAxis.First + $column * $longitudeAxis.Stride + 0.5) / $cellsPerDegree
+      $sample = $table.rows[$index]
+      if ($sample.Count -ne 3 -or $null -eq $sample[2] -or
+          [math]::Abs($sample[0] - $expectedLatitude) -gt 1e-8 -or
+          [math]::Abs($sample[1] - $expectedLongitude) -gt 1e-8 -or
+          -not [double]::IsFinite($sample[2]) -or $sample[2] -eq -99999) {
+        throw "Invalid NOAA sample at latitude $expectedLatitude, longitude $expectedLongitude"
       }
+      $samples[$index] = $sample[2]
     }
+  }
 
-    $document = [ordered]@{
-      schemaVersion = 1
-      source = 'Mapzen Terrain Tiles on AWS Open Data (Terrarium format)'
-      sourceUrl = 'https://registry.opendata.aws/terrain-tiles/'
-      attribution = 'Mapzen; source DEMs include USGS NED, NASA SRTM, GMTED, and ETOPO1. See public/data/terrain-elevation.source.md.'
-      generatedAt = [DateTime]::UtcNow.ToString('o')
-      bounds = [ordered]@{
-        minLongitude = $grid.MinLongitude
-        maxLongitude = $grid.MaxLongitude
-        minLatitude = $grid.MinLatitude
-        maxLatitude = $grid.MaxLatitude
-      }
-      width = $grid.Width
-      height = $grid.Height
-      minElevationMeters = $minimumElevation
-      maxElevationMeters = $maximumElevation
-      elevations = $elevations
+  $elevations = [int[]]::new($Grid.Width * $Grid.Height)
+  for ($row = 0; $row -lt $Grid.Height; $row += 1) {
+    $latitude = $Grid.MaxLatitude - ($Grid.MaxLatitude - $Grid.MinLatitude) * ($row / ($Grid.Height - 1))
+    $y = (($latitude + 90) * $cellsPerDegree - 0.5 - $latitudeAxis.First) / $latitudeAxis.Stride
+    $y0 = [int][math]::Floor($y)
+    $y1 = [math]::Min($y0 + 1, $latitudeAxis.Count - 1)
+    $ty = $y - $y0
+    for ($column = 0; $column -lt $Grid.Width; $column += 1) {
+      $longitude = $Grid.MinLongitude + ($Grid.MaxLongitude - $Grid.MinLongitude) * ($column / ($Grid.Width - 1))
+      $x = (($longitude + 360) * $cellsPerDegree - 0.5 - $longitudeAxis.First) / $longitudeAxis.Stride
+      $x0 = [int][math]::Floor($x)
+      $x1 = [math]::Min($x0 + 1, $longitudeAxis.Count - 1)
+      $tx = $x - $x0
+
+      $south = $samples[$y0 * $longitudeAxis.Count + $x0] * (1 - $tx) +
+        $samples[$y0 * $longitudeAxis.Count + $x1] * $tx
+      $north = $samples[$y1 * $longitudeAxis.Count + $x0] * (1 - $tx) +
+        $samples[$y1 * $longitudeAxis.Count + $x1] * $tx
+      $elevation = $south * (1 - $ty) + $north * $ty
+      $elevations[$row * $Grid.Width + $column] = [math]::Round([math]::Clamp($elevation, -200.0, 4500.0))
     }
+  }
 
-    $json = $document | ConvertTo-Json -Depth 5 -Compress
-    $outputPath = Join-Path $OutputDirectory $grid.FileName
-    [System.IO.File]::WriteAllText(
-      $outputPath,
-      $json,
-      [System.Text.UTF8Encoding]::new($false)
-    )
-    Write-Host "Wrote $outputPath ($($grid.Width)x$($grid.Height), $minimumElevation..$maximumElevation m)"
+  $range = $elevations | Measure-Object -Minimum -Maximum
+  return [ordered]@{
+    schemaVersion = 1
+    source = 'NOAA NCEI ETOPO 2022 v1, 60 arc-second, Global Ice Surface (ERDDAP)'
+    sourceUrl = "${datasetUrl}.html"
+    attribution = 'NOAA National Centers for Environmental Information (NCEI), ETOPO 2022 Global Relief Model, https://doi.org/10.25921/fd45-gt74'
+    generatedAt = [DateTime]::UtcNow.ToString('o')
+    bounds = [ordered]@{
+      minLongitude = $Grid.MinLongitude
+      maxLongitude = $Grid.MaxLongitude
+      minLatitude = $Grid.MinLatitude
+      maxLatitude = $Grid.MaxLatitude
+    }
+    width = $Grid.Width
+    height = $Grid.Height
+    minElevationMeters = [int]$range.Minimum
+    maxElevationMeters = [int]$range.Maximum
+    elevations = $elevations
   }
 }
-finally {
-  foreach ($bitmap in $tileCache.Values) {
-    $bitmap.Dispose()
-  }
+
+# Fetch and validate both grids before replacing either output.
+$documents = foreach ($grid in $grids) {
+  Get-TerrainGrid $grid
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+for ($index = 0; $index -lt $grids.Count; $index += 1) {
+  $document = $documents[$index]
+  $outputPath = Join-Path $OutputDirectory $grids[$index].FileName
+  $json = $document | ConvertTo-Json -Depth 5 -Compress
+  [System.IO.File]::WriteAllText($outputPath, $json)
+  Write-Host "Wrote $outputPath ($($document.width)x$($document.height), $($document.minElevationMeters)..$($document.maxElevationMeters) m)"
 }

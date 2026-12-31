@@ -487,11 +487,11 @@ function App() {
       )}
       <a
         className="terrain-attribution"
-        href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+        href="https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.html"
         target="_blank"
         rel="noopener noreferrer"
       >
-        Terrain · Mapzen · USGS 3DEP, GMTED2010, SRTM · NOAA ETOPO1
+        Terrain · NOAA NCEI ETOPO 2022
       </a>
     </main>
   )
