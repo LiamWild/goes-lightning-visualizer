@@ -1,22 +1,5 @@
 import { FLORIDA_DEFAULT_CAMERA, FLORIDA_PROJECTION } from '../geography/geographyConfig'
 
-export const CLOUD_QUALITY = {
-  low: {
-    label: 'Low',
-    raySteps: 16,
-  },
-  medium: {
-    label: 'Medium',
-    raySteps: 32,
-  },
-  high: {
-    label: 'High',
-    raySteps: 48,
-  },
-} as const
-
-export type CloudQuality = keyof typeof CLOUD_QUALITY
-
 export const VISUAL_CONFIG = {
   colors: {
     background: '#050914',
@@ -117,7 +100,7 @@ export const VISUAL_CONFIG = {
     unfocusedOpacityScale: 0.025,
     internalFlashIntensity: 0.82,
     flashDurationMs: 460,
-    quality: CLOUD_QUALITY,
+    raySteps: 32,
     field: {
       resolution: 160,
       retentionMs: 15 * 60_000,

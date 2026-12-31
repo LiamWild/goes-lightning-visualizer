@@ -48,13 +48,6 @@ export function geographicPositionToScene(
   return [x, surfaceY, -northing]
 }
 
-export function scenePositionToGeographic(
-  [x, , z]: Point3,
-  projection: GeographicProjection,
-): GeoPosition {
-  return unprojectGeographicCoordinate([x, -z], projection)
-}
-
 export function isPointInRing([x, y]: GeoPosition, ring: GeoPosition[]) {
   let inside = false
 

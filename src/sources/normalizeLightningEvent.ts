@@ -55,6 +55,10 @@ export function parseExternalLightningEvent(value: unknown): ExternalLightningEv
   }
 }
 
+export function parseNoaaLightningEvent(value: unknown): ExternalLightningEvent | null {
+  return isObject(value) && value.source === 'goes-glm' ? parseExternalLightningEvent(value) : null
+}
+
 export function normalizeLightningEvent(
   event: ExternalLightningEvent,
   source: LightningSourceId,

@@ -5,7 +5,6 @@ import type { LightningEvent } from '../types/lightning'
 import { getLightningIntensity } from '../types/lightning'
 import { projectGeographicCoordinate } from '../utils/geographyGeometry'
 
-export type CloudFieldDebugMode = 'off' | 'raw' | 'smoothed' | 'mask'
 
 export interface PointFieldObservation {
   longitude: number
@@ -59,10 +58,8 @@ export interface WeatherIntensityField {
   smoothed: Float32Array
   mask: Float32Array
   scratch: Float32Array
-  rawTexture: THREE.DataTexture
   smoothedTexture: THREE.DataTexture
   maskTexture: THREE.DataTexture
-  rawPixels: Uint8Array
   smoothedPixels: Uint8Array
   maskPixels: Uint8Array
 }
@@ -113,7 +110,6 @@ export function createWeatherIntensityField(
   const smoothed = new Float32Array(length)
   const mask = new Float32Array(length)
   const scratch = new Float32Array(length)
-  const rawPixels = new Uint8Array(length)
   const smoothedPixels = new Uint8Array(length)
   const maskPixels = new Uint8Array(length)
 
@@ -127,17 +123,14 @@ export function createWeatherIntensityField(
     smoothed,
     mask,
     scratch,
-    rawTexture: createFieldTexture(rawPixels, width, height),
     smoothedTexture: createFieldTexture(smoothedPixels, width, height),
     maskTexture: createFieldTexture(maskPixels, width, height),
-    rawPixels,
     smoothedPixels,
     maskPixels,
   }
 }
 
 export function disposeWeatherIntensityField(field: WeatherIntensityField) {
-  field.rawTexture.dispose()
   field.smoothedTexture.dispose()
   field.maskTexture.dispose()
 }
@@ -340,7 +333,6 @@ export function updateWeatherIntensityField(
   if (read !== field.smoothed) field.smoothed.set(read)
 
   for (let index = 0; index < field.raw.length; index += 1) {
-    const raw = THREE.MathUtils.clamp(field.raw[index], 0, 1)
     const smoothed = THREE.MathUtils.clamp(field.smoothed[index], 0, 1)
     const mask = smoothstep(
       threshold,
@@ -348,12 +340,10 @@ export function updateWeatherIntensityField(
       smoothed,
     )
     field.mask[index] = mask
-    field.rawPixels[index] = Math.round(raw * 255)
     field.smoothedPixels[index] = Math.round(smoothed * 255)
     field.maskPixels[index] = Math.round(mask * 255)
   }
 
-  field.rawTexture.needsUpdate = true
   field.smoothedTexture.needsUpdate = true
   field.maskTexture.needsUpdate = true
 }

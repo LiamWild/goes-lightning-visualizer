@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CloudFieldDebugMode } from './clouds/weatherIntensityField'
 import { rankCountyActivity, type CountyMetric, type CountyWindow } from './counties/countyAggregation'
 import { useCountyActivity } from './counties/useCountyActivity'
 import { CountyRanking } from './components/CountyRanking'
 import type { CountySelection } from './components/CountyLayer'
 import { Hud } from './components/Hud'
-import { LiveDiagnostics } from './components/LiveDiagnostics'
 import { RegionNavigation } from './components/RegionNavigation'
 import { ReplayTimeline } from './components/ReplayTimeline'
 import { StormRegionRanking } from './components/StormRegionRanking'
 import { WeatherScene } from './components/WeatherScene'
-import { VISUAL_CONFIG, type CloudQuality } from './config/visualConfig'
+import { VISUAL_CONFIG } from './config/visualConfig'
 import { DEFAULT_SIMULATION_PRESET } from './config/simulationConfig'
 import { useLiveArchive } from './archive/useLiveArchive'
 import { deriveLiveCloudCells } from './live/deriveLiveCloudCells'
@@ -35,7 +33,6 @@ import {
   type LiveProviderHealth,
 } from './live/liveProviderHealth'
 import { useReplayController } from './replay/useReplayController'
-import type { SourcePlaybackSpeed } from './sources/RecordedLightningSource'
 import {
   supportsDiagnostics,
   supportsStormCells,
@@ -43,19 +40,16 @@ import {
   type LightningSource,
   type SourceDiagnostics,
 } from './sources/types'
-import type { SimulationPresetId } from './simulation/types'
 import type {
   LightningEvent,
   LightningSourceId,
-  Point3,
   StormCellVisualState,
 } from './types/lightning'
-import { scenePositionToGeographic } from './utils/geographyGeometry'
 import './App.css'
 
 const EVENT_RATE_WINDOW_MS = 60_000
 const RECORDED_SOURCE_URL = '/data/recorded-lightning.sample.json'
-const LIVE_SOURCE_URL = import.meta.env.VITE_LIGHTNING_WS_URL ?? ''
+const LIVE_SOURCE_URL = (import.meta.env.VITE_LIGHTNING_WS_URL ?? '').trim()
 const LIVE_HEALTH_URL = import.meta.env.VITE_LIGHTNING_HEALTH_URL
   ?? deriveHealthUrl(LIVE_SOURCE_URL)
 const LIVE_API_BASE_URL = (
@@ -64,22 +58,16 @@ const LIVE_API_BASE_URL = (
 ).replace(/\/$/, '')
 const HAS_CONFIGURED_LIVE_SOURCE = LIVE_SOURCE_URL.length > 0
 const EMPTY_SOURCE_DIAGNOSTICS: SourceDiagnostics = { received: 0, duplicates: 0, malformed: 0 }
+const EMPTY_ARCHIVED_EVENTS: LightningEvent[] = []
 
 function App() {
-  const [strikeCount, setStrikeCount] = useState(0)
-  const [sourceMode, setSourceMode] = useState<LightningSourceId>(
-    HAS_CONFIGURED_LIVE_SOURCE ? 'live' : 'simulated',
+  const [sourceMode, setSourceMode] = useState<LightningSourceId>('live')
+  const activeSource = useRef<LightningSourceId>('live')
+  const [sourceStatus, setSourceStatus] = useState<ConnectionStatus>(
+    HAS_CONFIGURED_LIVE_SOURCE ? 'connecting' : 'offline',
   )
-  const [sourceEnabled, setSourceEnabled] = useState(HAS_CONFIGURED_LIVE_SOURCE)
-  const [sourceStatus, setSourceStatus] = useState<ConnectionStatus>('offline')
-  const [cloudsEnabled, setCloudsEnabled] = useState(true)
-  const [cloudQuality, setCloudQuality] = useState<CloudQuality>('medium')
-  const [cloudDebugMode, setCloudDebugMode] = useState<CloudFieldDebugMode>('off')
   const [stormCells, setStormCells] = useState<StormCellVisualState[]>([])
-  const [simulationPreset, setSimulationPreset] = useState<SimulationPresetId>(DEFAULT_SIMULATION_PRESET)
-  const [recordedPlaybackSpeed, setRecordedPlaybackSpeed] = useState<SourcePlaybackSpeed>(1)
   const [eventsPerMinute, setEventsPerMinute] = useState(0)
-  const [currentTime, setCurrentTime] = useState(() => Date.now())
   const [latestFlashTimestamp, setLatestFlashTimestamp] = useState<string | null>(null)
   const [latestReceiveTimestamp, setLatestReceiveTimestamp] = useState<number | null>(null)
   const [liveProviderHealth, setLiveProviderHealth] = useState<LiveProviderHealth>(
@@ -88,32 +76,34 @@ function App() {
   const [sourceDiagnostics, setSourceDiagnostics] = useState<SourceDiagnostics>(
     EMPTY_SOURCE_DIAGNOSTICS,
   )
-  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false)
   const [resetViewRequest, setResetViewRequest] = useState(0)
   const [hoveredState, setHoveredState] = useState<NationalStateSelection | null>(null)
   const [countyWindow, setCountyWindow] = useState<CountyWindow>(5)
   const [countyMetric, setCountyMetric] = useState<CountyMetric>('total')
   const [countySelection, setCountySelection] = useState<CountySelection | null>(null)
-  const nextEventId = useRef(1)
   const recentEventTimes = useRef<number[]>([])
   const clockOriginMs = useRef(Date.now() - performance.now()).current
   const geographicView = useGeographicView()
   const countyBoundaries = geographicView.selectedState?.counties ?? null
   const simulationBoundary = useMemo(() => {
-    if (!geographicView.nationalStates) return null
+    if (sourceMode !== 'simulated' || !geographicView.nationalStates) return null
     const feature = findStateFeature(geographicView.nationalStates, 'FL')
     return feature ? stateFeatureCollection(feature) : null
-  }, [geographicView.nationalStates])
-  const archiveEnabled = sourceMode === 'live' && sourceEnabled
+  }, [geographicView.nationalStates, sourceMode])
+  const archiveEnabled = sourceMode === 'live' && LIVE_API_BASE_URL.length > 0
   const liveStormClusters = useLiveStormClusters(archiveEnabled, LIVE_API_BASE_URL)
   const sourceStormCells = sourceMode === 'live' ? liveStormClusters : stormCells
   const {
     range: archiveRange,
-    events: archivedEvents,
+    events: archiveEvents,
     loading: archiveLoading,
+    windowUnavailable: archiveUnavailable,
     ensureWindow: ensureArchiveWindow,
   } = useLiveArchive(archiveEnabled, LIVE_API_BASE_URL, clockOriginMs)
-  const archiveOldestEpoch = archiveRange.oldest ? Date.parse(archiveRange.oldest) : null
+  const archivedEvents = archiveEnabled ? archiveEvents : EMPTY_ARCHIVED_EVENTS
+  const archiveOldestEpoch = archiveEnabled && archiveRange.oldest
+    ? Date.parse(archiveRange.oldest)
+    : null
   const {
     mode: replayMode,
     playbackSpeed,
@@ -137,10 +127,8 @@ function App() {
     archiveOldestEpoch,
     clockOriginMs,
   )
-  const nationalStateActivity = useStateActivitySummary(
-    archiveEnabled && (replayMode === 'live' || replayMode === 'catching-up'),
-    LIVE_API_BASE_URL,
-  )
+  const showingLiveActivity = archiveEnabled && replayMode === 'live'
+  const nationalStateActivity = useStateActivitySummary(showingLiveActivity, LIVE_API_BASE_URL)
   const stateCountyEvents = useMemo(() => {
     const selected = geographicView.selectedState
     if (!selected) return []
@@ -195,7 +183,7 @@ function App() {
   const stateStormCells = useMemo(() => {
     const selected = geographicView.selectedState
     if (!selected) return []
-    const observedCloudCells = sourceMode !== 'recorded' && displayCells.length > 0
+    const observedCloudCells = displayCells.length > 0
       ? displayCells
       : deriveLiveCloudCells(regionalDisplayEvents, sceneTime ?? performance.now())
     return projectCellsForRegion(
@@ -209,13 +197,12 @@ function App() {
     geographicView.selectedState,
     regionalDisplayEvents,
     sceneTime,
-    sourceMode,
   ])
 
   useEffect(() => {
-    if (!archiveEnabled) return
+    if (!archiveEnabled || archiveUnavailable) return
     void ensureArchiveWindow(timelineEpochTime)
-  }, [archiveEnabled, ensureArchiveWindow, replayMode, timelineEpochTime])
+  }, [archiveEnabled, archiveUnavailable, ensureArchiveWindow, timelineEpochTime])
 
   const receiveStrike = useCallback((event: LightningEvent) => {
     const now = performance.now()
@@ -225,33 +212,11 @@ function App() {
     ]
     setEventsPerMinute(recentEventTimes.current.length)
     recordEvent(event)
-    setStrikeCount((current) => current + 1)
     if (event.source === 'live') {
       setLatestFlashTimestamp(event.timestamp)
       setLatestReceiveTimestamp(Date.now())
     }
   }, [recordEvent])
-
-  const createManualStrike = useCallback((position: Point3) => {
-    const selected = geographicView.selectedState
-    if (!selected) return
-    const [longitude, latitude] = scenePositionToGeographic(
-      position,
-      selected.config.projection,
-    )
-
-    receiveStrike({
-      id: `manual-${nextEventId.current}`,
-      timestamp: new Date().toISOString(),
-      latitude,
-      longitude,
-      source: 'manual',
-      position,
-      createdAt: performance.now(),
-      intensity: 1,
-    })
-    nextEventId.current += 1
-  }, [geographicView.selectedState, receiveStrike])
 
   useEffect(() => {
     const cleanupTimer = window.setInterval(() => {
@@ -260,23 +225,19 @@ function App() {
 
       recentEventTimes.current = recentEventTimes.current.filter((time) => time > rateCutoff)
       setEventsPerMinute(recentEventTimes.current.length)
-      setCurrentTime(Date.now())
     }, 500)
 
     return () => window.clearInterval(cleanupTimer)
   }, [])
 
   useEffect(() => {
-    if (sourceMode !== 'live' || !sourceEnabled || !LIVE_HEALTH_URL) {
-      setLiveProviderHealth(EMPTY_LIVE_PROVIDER_HEALTH)
-      return
-    }
+    if (sourceMode !== 'live' || !LIVE_HEALTH_URL) return
 
     let cancelled = false
     const loadHealth = async () => {
       try {
         const response = await fetch(LIVE_HEALTH_URL, { cache: 'no-store' })
-        if (!response.ok) return
+        if (!response.ok) throw new Error('NOAA stream health request failed')
         const parsed = parseLiveProviderHealth(await response.json())
         if (!cancelled && parsed) setLiveProviderHealth(parsed)
       } catch {
@@ -290,19 +251,17 @@ function App() {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [sourceEnabled, sourceMode])
+  }, [sourceMode])
 
   useEffect(() => {
-    setStormCells([])
-    if (!sourceEnabled || (sourceMode === 'simulated' && !simulationBoundary)) {
-      setSourceStatus('offline')
-      return
-    }
+    if ((sourceMode === 'live' && !HAS_CONFIGURED_LIVE_SOURCE)
+      || (sourceMode === 'simulated' && !simulationBoundary)) return
 
     let cancelled = false
     let source: LightningSource | null = null
     let unsubscribeCells: (() => void) | null = null
     let unsubscribeDiagnostics: (() => void) | null = null
+    const isCurrent = () => !cancelled && activeSource.current === sourceMode
 
     const createSource = async (): Promise<LightningSource> => {
       if (sourceMode === 'recorded') {
@@ -310,7 +269,6 @@ function App() {
         return new RecordedLightningSource({
           url: RECORDED_SOURCE_URL,
           loop: true,
-          playbackSpeed: recordedPlaybackSpeed,
         })
       }
 
@@ -321,22 +279,36 @@ function App() {
 
       const { SimulatedLightningSource } = await import('./simulation/SimulatedLightningSource')
       if (!simulationBoundary) throw new Error('Florida simulation boundary is unavailable')
-      return new SimulatedLightningSource(simulationBoundary, simulationPreset)
+      return new SimulatedLightningSource(simulationBoundary, DEFAULT_SIMULATION_PRESET)
     }
 
     void createSource().then((createdSource) => {
-      if (cancelled) {
+      if (!isCurrent()) {
         createdSource.disconnect()
         return
       }
 
       source = createdSource
-      if (supportsStormCells(source)) unsubscribeCells = source.subscribeCells(setStormCells)
-      if (supportsDiagnostics(source)) {
-        unsubscribeDiagnostics = source.subscribeDiagnostics(setSourceDiagnostics)
+      if (supportsStormCells(source)) {
+        unsubscribeCells = source.subscribeCells((cells) => {
+          if (isCurrent()) setStormCells(cells)
+        })
       }
-      source.connect(receiveStrike, setSourceStatus)
+      if (supportsDiagnostics(source)) {
+        unsubscribeDiagnostics = source.subscribeDiagnostics((diagnostics) => {
+          if (isCurrent()) setSourceDiagnostics(diagnostics)
+        })
+      }
+      source.connect(
+        (event) => {
+          if (isCurrent() && event.source === sourceMode) receiveStrike(event)
+        },
+        (status) => {
+          if (isCurrent()) setSourceStatus(status)
+        },
+      )
     }).catch((error: unknown) => {
+      if (!isCurrent()) return
       console.warn('Unable to start lightning source.', error)
       setSourceStatus('offline')
     })
@@ -346,35 +318,27 @@ function App() {
       unsubscribeCells?.()
       unsubscribeDiagnostics?.()
       source?.disconnect()
-      setStormCells([])
     }
   }, [
     simulationBoundary,
     receiveStrike,
-    recordedPlaybackSpeed,
-    simulationPreset,
-    sourceEnabled,
     sourceMode,
   ])
 
-  const clearEvents = useCallback(() => {
+  const changeSourceMode = useCallback((nextSource: LightningSourceId) => {
+    if (nextSource === activeSource.current) return
+    activeSource.current = nextSource
     clearHistory()
-    setStrikeCount(0)
     recentEventTimes.current = []
     setEventsPerMinute(0)
     setLatestFlashTimestamp(null)
     setLatestReceiveTimestamp(null)
     setSourceDiagnostics(EMPTY_SOURCE_DIAGNOSTICS)
-  }, [clearHistory])
-
-  const changeSourceMode = useCallback((nextSource: LightningSourceId) => {
-    if (nextSource === sourceMode) return
-    clearEvents()
     setStormCells([])
-    setSourceStatus('offline')
+    setSourceStatus(nextSource === 'live' && !HAS_CONFIGURED_LIVE_SOURCE ? 'offline' : 'connecting')
     setLiveProviderHealth(EMPTY_LIVE_PROVIDER_HEALTH)
     setSourceMode(nextSource)
-  }, [clearEvents, sourceMode])
+  }, [clearHistory])
 
   const scrubReplay = useCallback((time: number) => {
     scrubTo(time)
@@ -394,6 +358,10 @@ function App() {
   const regionName = geographicView.selectedStateName
     ?? hoveredState?.name
     ?? (geographicView.loading ? 'Loading United States' : 'United States')
+  const canReplay = timelineMaximum - timelineMinimum >= 100
+  const displayStatus = sourceMode === 'simulated' && geographicView.error && !simulationBoundary
+    ? 'offline'
+    : sourceStatus
 
   return (
     <main className="app-shell">
@@ -401,7 +369,7 @@ function App() {
         nationalStates={geographicView.nationalStates}
         nationalElevationGrid={geographicView.nationalElevationGrid}
         nationalEvents={countyEvents}
-        nationalStateActivity={nationalStateActivity}
+        nationalStateActivity={showingLiveActivity ? nationalStateActivity : undefined}
         selectedState={geographicView.selectedState}
         stateEvents={stateEvents}
         stateCloudEvents={stateCloudEvents}
@@ -410,89 +378,83 @@ function App() {
         stormCells={stateStormCells}
         sceneTime={sceneTime}
         sampleEpochTime={timelineEpochTime}
-        cloudsEnabled={cloudsEnabled}
-        cloudQuality={cloudQuality}
-        cloudDebugMode={cloudDebugMode}
+        sourceMode={sourceMode}
         resetViewRequest={resetViewRequest}
         onStateHover={setHoveredState}
         onStateSelect={selectState}
-        onStrike={createManualStrike}
       />
-      <RegionNavigation
-        regionName={regionName}
-        isNational={!geographicView.selectedStateId}
-        onReturnToNational={returnToNational}
-      />
-      {isFloridaDetail && (
-        sourceMode === 'live' && sourceEnabled ? (
-          <StormRegionRanking clusters={stateStormCells} />
-        ) : (
-          <CountyRanking
-            entries={countyRanking}
-            windowMinutes={countyWindow}
-            metric={countyMetric}
-            onWindowChange={setCountyWindow}
-            onMetricChange={setCountyMetric}
-            onSelectCounty={(countyId) => setCountySelection({ countyId, selectedAt: performance.now() })}
-          />
-        )
-      )}
-      <ReplayTimeline
-        mode={replayMode}
-        time={timelineTime}
-        minimum={timelineMinimum}
-        maximum={timelineMaximum}
-        epochTime={timelineEpochTime}
-        speed={playbackSpeed}
-        archiveLoading={archiveLoading}
-        onScrub={scrubReplay}
-        onTogglePlayback={togglePlayback}
-        onReturnToLive={returnToLive}
-        onSpeedChange={setPlaybackSpeed}
-      />
-      <Hud
-        strikeCount={strikeCount}
-        sourceMode={sourceMode}
-        sourceEnabled={sourceEnabled}
-        sourceStatus={sourceStatus}
-        cloudsEnabled={cloudsEnabled}
-        cloudQuality={cloudQuality}
-        cloudDebugMode={cloudDebugMode}
-        simulationPreset={simulationPreset}
-        recordedPlaybackSpeed={recordedPlaybackSpeed}
-        eventsPerMinute={eventsPerMinute}
-        latestFlashTimestamp={latestFlashTimestamp}
-        liveProviderHealth={liveProviderHealth}
-        currentTime={currentTime}
-        onSourceModeChange={changeSourceMode}
-        onToggleSource={() => setSourceEnabled((current) => !current)}
-        onToggleClouds={() => setCloudsEnabled((current) => !current)}
-        onCloudQualityChange={setCloudQuality}
-        onCloudDebugModeChange={setCloudDebugMode}
-        onPresetChange={setSimulationPreset}
-        onRecordedPlaybackSpeedChange={setRecordedPlaybackSpeed}
-        onClearEvents={clearEvents}
-        onResetView={() => setResetViewRequest((current) => current + 1)}
-      />
-      {import.meta.env.DEV && sourceMode === 'live' && (
-        <LiveDiagnostics
-          visible={diagnosticsVisible}
+      <div className="map-chrome">
+        <Hud
+          sourceMode={sourceMode}
+          sourceStatus={displayStatus}
+          replayMode={replayMode}
+          archiveLoading={archiveEnabled && archiveLoading}
+          archiveUnavailable={archiveEnabled && archiveUnavailable}
+          replayHasEvents={countyEvents.length > 0}
           eventsPerMinute={eventsPerMinute}
-          latestEventTimestamp={latestFlashTimestamp}
+          latestFlashTimestamp={latestFlashTimestamp}
           latestReceiveTimestamp={latestReceiveTimestamp}
-          connectionStatus={sourceStatus}
+          liveProviderHealth={liveProviderHealth}
           diagnostics={sourceDiagnostics}
-          onToggle={() => setDiagnosticsVisible((current) => !current)}
+          onSourceModeChange={changeSourceMode}
         />
-      )}
-      <a
-        className="terrain-attribution"
-        href="https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.html"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Terrain · NOAA NCEI ETOPO 2022
-      </a>
+        <div className="map-tools">
+          <RegionNavigation
+            regionName={regionName}
+            isNational={!geographicView.selectedStateId}
+            onReturnToNational={returnToNational}
+            onResetView={() => setResetViewRequest((current) => current + 1)}
+          />
+          {geographicView.error && <p role="status" className="map-error">{geographicView.error}</p>}
+          {isFloridaDetail && (
+            <details className="regional-activity">
+              <summary>Florida activity</summary>
+              {sourceMode === 'live' && replayMode === 'live' ? (
+                <StormRegionRanking clusters={stateStormCells} />
+              ) : (
+                <CountyRanking
+                  entries={countyRanking}
+                  windowMinutes={countyWindow}
+                  metric={countyMetric}
+                  onWindowChange={setCountyWindow}
+                  onMetricChange={setCountyMetric}
+                  onSelectCounty={(countyId) => setCountySelection({ countyId, selectedAt: performance.now() })}
+                />
+              )}
+            </details>
+          )}
+        </div>
+      </div>
+      <footer className="map-footer">
+        <ReplayTimeline
+          mode={replayMode}
+          time={timelineTime}
+          minimum={timelineMinimum}
+          maximum={timelineMaximum}
+          epochTime={timelineEpochTime}
+          speed={playbackSpeed}
+          available={canReplay}
+          isNoaa={sourceMode === 'live'}
+          onScrub={scrubReplay}
+          onTogglePlayback={togglePlayback}
+          onReturnToLive={returnToLive}
+          onSpeedChange={setPlaybackSpeed}
+        />
+        <div className="map-attribution">
+          {sourceMode === 'live' && (
+            <a href="https://www.goes-r.gov/spacesegment/glm.html" target="_blank" rel="noopener noreferrer">
+              Lightning · NOAA GOES GLM
+            </a>
+          )}
+          <a
+            href="https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.html"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Terrain · NOAA NCEI ETOPO 2022
+          </a>
+        </div>
+      </footer>
     </main>
   )
 }

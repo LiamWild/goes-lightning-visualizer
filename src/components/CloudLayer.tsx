@@ -6,11 +6,10 @@ import {
   createWeatherIntensityField,
   disposeWeatherIntensityField,
   updateWeatherIntensityField,
-  type CloudFieldDebugMode,
   type WeatherFieldSource,
   type WeatherIntensityField,
 } from '../clouds/weatherIntensityField'
-import { VISUAL_CONFIG, type CloudQuality } from '../config/visualConfig'
+import { VISUAL_CONFIG } from '../config/visualConfig'
 import type { GeographicProjection } from '../geography/types'
 import type { LightningEvent } from '../types/lightning'
 import { getLightningIntensity } from '../types/lightning'
@@ -19,9 +18,7 @@ import { padGeographicBounds } from '../utils/geographyGeometry'
 interface CloudLayerProps {
   events: LightningEvent[]
   sceneTime: number | null
-  quality: CloudQuality
   projection: GeographicProjection
-  debugMode?: CloudFieldDebugMode
   supplementalSources?: WeatherFieldSource[]
 }
 
@@ -29,7 +26,6 @@ interface CloudVolumeProps {
   field: WeatherIntensityField
   events: LightningEvent[]
   sceneTime: number | null
-  quality: CloudQuality
 }
 
 const MAX_RAY_STEPS = 56
@@ -266,7 +262,7 @@ function FieldPlane({
   )
 }
 
-function CloudVolume({ field, events, sceneTime, quality }: CloudVolumeProps) {
+function CloudVolume({ field, events, sceneTime }: CloudVolumeProps) {
   const mesh = useRef<THREE.Mesh>(null)
   const material = useRef<THREE.ShaderMaterial>(null)
   const camera = useThree((state) => state.camera)
@@ -297,8 +293,8 @@ function CloudVolume({ field, events, sceneTime, quality }: CloudVolumeProps) {
     uMaximumHeight: { value: VISUAL_CONFIG.clouds.field.maximumHeightFraction },
     uLightningRadius: { value: VISUAL_CONFIG.clouds.raymarch.lightningIlluminationRadius },
     uLightningScattering: { value: VISUAL_CONFIG.clouds.raymarch.lightningScatteringStrength },
-    uRaySteps: { value: VISUAL_CONFIG.clouds.quality[quality].raySteps },
-  }), [field, flashPositions, flashStrengths, quality])
+    uRaySteps: { value: VISUAL_CONFIG.clouds.raySteps },
+  }), [field, flashPositions, flashStrengths])
 
   useFrame((state) => {
     const currentMesh = mesh.current
@@ -357,24 +353,10 @@ function CloudVolume({ field, events, sceneTime, quality }: CloudVolumeProps) {
   )
 }
 
-function debugTexture(field: WeatherIntensityField, mode: CloudFieldDebugMode) {
-  if (mode === 'raw') return field.rawTexture
-  if (mode === 'smoothed') return field.smoothedTexture
-  return field.maskTexture
-}
-
-function debugGain(mode: CloudFieldDebugMode) {
-  if (mode === 'raw') return 1.8
-  if (mode === 'smoothed') return 8
-  return 1
-}
-
 export function CloudLayer({
   events,
   sceneTime,
-  quality,
   projection,
-  debugMode = 'off',
   supplementalSources = EMPTY_WEATHER_SOURCES,
 }: CloudLayerProps) {
   const gl = useThree((state) => state.gl)
@@ -427,20 +409,5 @@ export function CloudLayer({
     )
   }
 
-  const effectiveDebugMode = import.meta.env.DEV ? debugMode : 'off'
-
-  return (
-    <>
-      <CloudVolume field={field} events={events} sceneTime={sceneTime} quality={quality} />
-      {effectiveDebugMode !== 'off' && (
-        <FieldPlane
-          field={field}
-          texture={debugTexture(field, effectiveDebugMode)}
-          opacity={0.78}
-          gain={debugGain(effectiveDebugMode)}
-          height={VISUAL_CONFIG.clouds.field.baseHeight + 0.025}
-        />
-      )}
-    </>
-  )
+  return <CloudVolume field={field} events={events} sceneTime={sceneTime} />
 }

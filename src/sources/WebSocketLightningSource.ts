@@ -1,7 +1,7 @@
 import { LIVE_STREAM_CONFIG } from '../config/liveStreamConfig'
 import {
   normalizeLightningEvent,
-  parseExternalLightningEvent,
+  parseNoaaLightningEvent,
   type ExternalLightningEvent,
 } from './normalizeLightningEvent'
 import type {
@@ -169,7 +169,7 @@ export class WebSocketLightningSource implements LightningSource {
       const payloads = Array.isArray(decoded) ? decoded : [decoded]
 
       payloads.forEach((payload) => {
-        const event = parseExternalLightningEvent(payload)
+        const event = parseNoaaLightningEvent(payload)
         if (!event) {
           if (!this.isStatusPayload(payload)) this.diagnostics.malformed += 1
           return

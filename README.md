@@ -6,15 +6,15 @@ An interactive United States lightning visualizer. A FastAPI backend ingests NOA
 
 ![GOES Lightning Visualizer showing simulated lightning activity over Florida](docs/images/app-overview.png)
 
-> This project is actively in development. It is a portfolio project, not an operational weather or safety product.
+> For weather visualization. For official warnings, refer to the National Weather Service.
 
 ## Current features
 
-- Live GOES GLM lightning ingestion, plus simulated and recorded modes
+- Live NOAA GOES GLM lightning by default, with separate Florida Demo and sample replay modes
 - WebSocket event streaming with validation, malformed-event rejection, deduplication, and retry/reconnection behavior
-- Provider health and latency diagnostics
+- Feed availability and activity status, with connection diagnostics under **Data info**
 - National, state, and county navigation
-- A rolling archive and live activity summaries
+- A rolling archive with replay, playback speed, and return-to-live controls
 - Event-driven volumetric clouds generated from a bounded history of recent lightning activity
 
 ## Tech stack

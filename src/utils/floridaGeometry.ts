@@ -5,13 +5,7 @@ import {
   createRandomGeoPosition,
   geographicPositionToScene,
   isGeoPointInBoundary,
-  projectGeographicCoordinate,
-  scenePositionToGeographic,
 } from './geographyGeometry'
-
-export function projectFloridaCoordinate([longitude, latitude]: GeoPosition): [number, number] {
-  return projectGeographicCoordinate([longitude, latitude], FLORIDA_PROJECTION)
-}
 
 export function isGeoPointInFlorida(point: GeoPosition, boundary: GeoBoundaryFeatureCollection) {
   return isGeoPointInBoundary(point, boundary)
@@ -23,8 +17,4 @@ export function createRandomFloridaGeoPosition(boundary: GeoBoundaryFeatureColle
 
 export function geoPositionToScene(geoPoint: GeoPosition): Point3 {
   return geographicPositionToScene(geoPoint, FLORIDA_PROJECTION, 0.025)
-}
-
-export function scenePositionToGeo([x, , z]: Point3): GeoPosition {
-  return scenePositionToGeographic([x, 0, z], FLORIDA_PROJECTION)
 }

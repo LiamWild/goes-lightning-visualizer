@@ -76,21 +76,3 @@ export interface CountyFeatureCollection {
   type: 'FeatureCollection'
   features: CountyFeature[]
 }
-
-export interface FloridaFeatureCollection {
-  type: 'FeatureCollection'
-  name: string
-  source: string
-  features: [{
-    type: 'Feature'
-    properties: {
-      STATEFP: '12'
-      STUSPS: 'FL'
-      NAME: 'Florida'
-    }
-    geometry: {
-      type: 'MultiPolygon'
-      coordinates: GeoPolygon[]
-    }
-  }]
-}

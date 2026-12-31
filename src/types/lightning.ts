@@ -1,14 +1,13 @@
 export type Point3 = [number, number, number]
 
 export type LightningSourceId = 'simulated' | 'recorded' | 'live'
-export type LightningEventSource = LightningSourceId | 'manual'
 
 export interface LightningEvent {
   id: string
   timestamp: string
   latitude: number
   longitude: number
-  source: LightningEventSource
+  source: LightningSourceId
   eventType?: string
   intensity?: number
   energy?: number

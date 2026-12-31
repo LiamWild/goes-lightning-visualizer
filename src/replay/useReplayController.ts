@@ -306,7 +306,6 @@ export function useReplayController(
   return {
     mode,
     playbackSpeed,
-    bufferedEvents,
     countyEvents,
     displayEvents,
     displayCells,

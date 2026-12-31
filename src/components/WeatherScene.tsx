@@ -3,9 +3,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { Bloom, EffectComposer } from '@react-three/postprocessing'
 import * as THREE from 'three'
-import type { CloudFieldDebugMode } from '../clouds/weatherIntensityField'
 import type { CountyActivity } from '../counties/countyAggregation'
-import { VISUAL_CONFIG, type CloudQuality } from '../config/visualConfig'
+import { VISUAL_CONFIG } from '../config/visualConfig'
 import { sampleElevationMeters } from '../geography/elevationGrid'
 import { USA_GEOGRAPHY_CONFIG } from '../geography/geographyConfig'
 import { createContiguousUSProjection } from '../geography/nationalProjection'
@@ -23,7 +22,7 @@ import type {
   GeoBoundaryFeatureCollection,
   StateFeatureCollection,
 } from '../types/geo'
-import type { LightningEvent, Point3, StormCellVisualState } from '../types/lightning'
+import type { LightningEvent, LightningSourceId, StormCellVisualState } from '../types/lightning'
 import { CloudLayer } from './CloudLayer'
 import type { CountySelection } from './CountyLayer'
 import { LightningEffect } from './LightningEffect'
@@ -48,15 +47,12 @@ interface WeatherSceneProps {
   countyActivity: CountyActivity[]
   countySelection: CountySelection | null
   stormCells: StormCellVisualState[]
-  cloudDebugMode: CloudFieldDebugMode
   sceneTime: number | null
   sampleEpochTime: number
-  cloudsEnabled: boolean
-  cloudQuality: CloudQuality
+  sourceMode: LightningSourceId
   resetViewRequest: number
   onStateHover: (selection: NationalStateSelection | null) => void
   onStateSelect: (selection: NationalStateSelection) => void
-  onStrike: (position: Point3) => void
 }
 
 interface ResetState {
@@ -77,6 +73,8 @@ function CameraRig({
   resetViewRequest: number
 }) {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera
+  const aspect = useThree(({ size }) => size.width / Math.max(1, size.height))
+  const defaultZoom = preset.defaultZoom * Math.min(1, Math.max(aspect, 0.1) / 0.95)
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null)
   const resetState = useRef<ResetState | null>(null)
   const previousResetRequest = useRef(resetViewRequest)
@@ -98,7 +96,7 @@ function CameraRig({
     if (previousViewKey.current === null) {
       previousViewKey.current = viewKey
       camera.position.set(...preset.position)
-      camera.zoom = preset.defaultZoom
+      camera.zoom = defaultZoom
       camera.fov = preset.fov
       camera.up.set(0, 1, 0)
       camera.lookAt(...preset.target)
@@ -112,7 +110,13 @@ function CameraRig({
       previousViewKey.current = viewKey
       startTransition()
     }
-  }, [camera, preset, startTransition, viewKey])
+  }, [camera, defaultZoom, preset, startTransition, viewKey])
+
+  useEffect(() => {
+    if (resetState.current) return
+    camera.zoom = defaultZoom
+    camera.updateProjectionMatrix()
+  }, [camera, defaultZoom])
 
   useEffect(() => {
     if (previousResetRequest.current === resetViewRequest) return
@@ -141,7 +145,7 @@ function CameraRig({
         scratchTarget.current.set(...preset.target),
         eased,
       )
-      camera.zoom = THREE.MathUtils.lerp(reset.zoom, preset.defaultZoom, eased)
+      camera.zoom = THREE.MathUtils.lerp(reset.zoom, defaultZoom, eased)
       camera.fov = THREE.MathUtils.lerp(reset.fov, preset.fov, eased)
       camera.updateProjectionMatrix()
       if (progress >= 1) resetState.current = null
@@ -208,15 +212,12 @@ function SceneContents(props: WeatherSceneProps) {
     countyActivity,
     countySelection,
     stormCells,
-    cloudDebugMode,
     sceneTime,
     sampleEpochTime,
-    cloudsEnabled,
-    cloudQuality,
+    sourceMode,
     resetViewRequest,
     onStateHover,
     onStateSelect,
-    onStrike,
   } = props
   const isNational = selectedState === null
   const cameraPreset = isNational
@@ -278,7 +279,6 @@ function SceneContents(props: WeatherSceneProps) {
             maximumTerrainTriangleEdge: 0.56,
             maximumVisibleFlashes: 64,
             maximumCloudCells: 8,
-            cloudsEnabled,
           }}
           onStateHover={onStateHover}
           onStateSelect={onStateSelect}
@@ -297,17 +297,13 @@ function SceneContents(props: WeatherSceneProps) {
             events={stateEvents}
             stormCells={stormCells}
             sceneTime={sceneTime}
-            onStrike={onStrike}
           />
-          {cloudsEnabled && (
-            <CloudLayer
-              events={stateCloudEvents}
-              sceneTime={sceneTime}
-              quality={cloudQuality}
-              projection={selectedState.config.projection}
-              debugMode={cloudDebugMode}
-            />
-          )}
+          <CloudLayer
+            key={sourceMode}
+            events={stateCloudEvents}
+            sceneTime={sceneTime}
+            projection={selectedState.config.projection}
+          />
           {visibleEvents.map((event) => (
             <LightningEffect key={event.id} event={event} sceneTime={sceneTime} />
           ))}

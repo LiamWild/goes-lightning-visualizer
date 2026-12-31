@@ -19,6 +19,7 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
   const [range, setRange] = useState<ArchiveRange>(EMPTY_RANGE)
   const [events, setEvents] = useState<LightningEvent[]>([])
   const [loading, setLoading] = useState(false)
+  const [windowUnavailable, setWindowUnavailable] = useState(false)
   const loadedWindow = useRef<LoadedWindow | null>(null)
   const eventsRequest = useRef<AbortController | null>(null)
   const requestedTarget = useRef<number | null>(null)
@@ -26,11 +27,13 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
   useEffect(() => {
     if (!enabled || !baseUrl) {
       eventsRequest.current?.abort()
+      eventsRequest.current = null
       loadedWindow.current = null
       requestedTarget.current = null
       setRange(EMPTY_RANGE)
       setEvents([])
       setLoading(false)
+      setWindowUnavailable(false)
       return
     }
 
@@ -61,7 +64,10 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
     const current = loadedWindow.current
     const requiredStart = targetEpochTime - REQUIRED_HISTORY_MS
     const requiredEnd = Math.min(Date.now(), targetEpochTime + REQUIRED_AHEAD_MS)
-    if (current && current.start <= requiredStart && current.end >= requiredEnd) return
+    if (current && current.start <= requiredStart && current.end >= requiredEnd) {
+      setWindowUnavailable(false)
+      return
+    }
     if (
       eventsRequest.current
       && requestedTarget.current !== null
@@ -73,6 +79,7 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
     eventsRequest.current = controller
     requestedTarget.current = targetEpochTime
     setLoading(true)
+    setWindowUnavailable(false)
     try {
       const result = await fetchArchiveEvents(
         baseUrl,
@@ -87,7 +94,9 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
         console.warn('Lightning archive replay window reached the configured query limit.')
       }
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      if (eventsRequest.current === controller
+        && !(error instanceof DOMException && error.name === 'AbortError')) {
+        setWindowUnavailable(true)
         console.warn('Unable to load archived lightning events.', error)
       }
     } finally {
@@ -101,5 +110,5 @@ export function useLiveArchive(enabled: boolean, baseUrl: string, clockOriginMs:
 
   useEffect(() => () => eventsRequest.current?.abort(), [])
 
-  return { range, events, loading, ensureWindow }
+  return { range, events, loading, windowUnavailable, ensureWindow }
 }

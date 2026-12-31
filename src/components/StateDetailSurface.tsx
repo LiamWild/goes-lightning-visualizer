@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { Html } from '@react-three/drei'
-import type { ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { CountyActivity } from '../counties/countyAggregation'
 import { VISUAL_CONFIG } from '../config/visualConfig'
@@ -20,7 +19,7 @@ import type {
   GeoBoundaryFeatureCollection,
   GeoPosition,
 } from '../types/geo'
-import type { LightningEvent, Point3, StormCellVisualState } from '../types/lightning'
+import type { LightningEvent, StormCellVisualState } from '../types/lightning'
 import {
   projectGeographicCoordinate,
   unprojectGeographicCoordinate,
@@ -38,7 +37,6 @@ interface StateDetailSurfaceProps {
   events: LightningEvent[]
   stormCells: StormCellVisualState[]
   sceneTime: number | null
-  onStrike: (position: Point3) => void
 }
 
 function projectionAdapter(config: ResolvedGeographyConfig): SceneProjection {
@@ -58,7 +56,6 @@ export function StateDetailSurface({
   events,
   stormCells,
   sceneTime,
-  onStrike,
 }: StateDetailSurfaceProps) {
   const feature = boundary.features[0] as NationalStateFeature | undefined
   const projection = useMemo(() => projectionAdapter(config), [config])
@@ -107,21 +104,12 @@ export function StateDetailSurface({
 
   if (!feature || !terrain) return null
 
-  const handleClick = (event: ThreeEvent<MouseEvent>) => {
-    event.stopPropagation()
-    if (event.delta > 3) return
-    onStrike([event.point.x, event.point.y + 0.025, event.point.z])
-  }
-
   return (
     <>
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <mesh
           geometry={terrain}
           renderOrder={0}
-          onClick={handleClick}
-          onPointerEnter={() => { document.body.style.cursor = 'crosshair' }}
-          onPointerLeave={() => { document.body.style.cursor = 'default' }}
         >
           <meshStandardMaterial
             color={surfaceColor}

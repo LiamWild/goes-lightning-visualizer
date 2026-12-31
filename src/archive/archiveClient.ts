@@ -1,7 +1,7 @@
 import { REPLAY_CONFIG } from '../replay/replayConfig'
 import {
   normalizeLightningEvent,
-  parseExternalLightningEvent,
+  parseNoaaLightningEvent,
 } from '../sources/normalizeLightningEvent'
 import type { LightningEvent } from '../types/lightning'
 
@@ -64,7 +64,7 @@ export async function fetchArchiveEvents(
   const seen = new Set<string>()
   const events: LightningEvent[] = []
   payload.events.forEach((value) => {
-    const parsed = parseExternalLightningEvent(value)
+    const parsed = parseNoaaLightningEvent(value)
     if (!parsed || seen.has(parsed.id)) return
     seen.add(parsed.id)
     events.push(normalizeLightningEvent(
