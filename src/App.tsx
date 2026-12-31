@@ -485,6 +485,14 @@ function App() {
           onToggle={() => setDiagnosticsVisible((current) => !current)}
         />
       )}
+      <a
+        className="terrain-attribution"
+        href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Terrain · Mapzen · USGS 3DEP, GMTED2010, SRTM · NOAA ETOPO1
+      </a>
     </main>
   )
 }

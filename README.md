@@ -93,4 +93,5 @@ cd backend
 
 - Lightning observations: NOAA GOES-19 GLM Level 2 data from the public AWS Open Data bucket.
 - State and county boundaries: U.S. Census Bureau TIGERweb; source notes are stored with the checked-in assets in `public/data/`.
-- Terrain grids: derived from Mapzen Terrain Tiles hosted on AWS; see `public/data/terrain-elevation.source.md`. Redistribution terms for the Mapzen-derived terrain still require manual confirmation before publication.
+- The terrain grids are sampled from Mapzen Terrain Tiles. Terrain data credits go to the U.S. Geological Survey for GMTED2010 and SRTM, and to NOAA's National Centers for Environmental Information for ETOPO1. We also credit USGS 3DEP (formerly NED), which is listed in the grid metadata and in Mapzen's broader source documentation. [AWS Terrain Tiles registry](https://registry.opendata.aws/terrain-tiles/) · [Upstream attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+- **Terrain redistribution remains unverified.** The sampled grids lack a record of the exact source rasters, and the upstream SRTM notes describe a copyright assertion for distribution outside the U.S. See the [terrain source and licensing notes](public/data/terrain-elevation.source.md) before publishing the grids or an app build that bundles them.
