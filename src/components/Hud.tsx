@@ -15,6 +15,7 @@ interface HudProps {
   latestReceiveTimestamp: number | null
   liveFeedStatus: string
   providerLatency: number | null
+  healthCheck: string
   diagnostics: SourceDiagnostics
   onSourceModeChange: (source: LightningSourceId) => void
 }
@@ -40,7 +41,7 @@ function viewStatus({
 
 export function Hud(props: HudProps) {
   const { sourceMode, sourceStatus, replayMode, eventsPerMinute, latestFlashTimestamp,
-    latestReceiveTimestamp, providerLatency, diagnostics, onSourceModeChange } = props
+    latestReceiveTimestamp, providerLatency, healthCheck, diagnostics, onSourceModeChange } = props
   const isLive = sourceMode === 'live'
 
   return (
@@ -67,6 +68,7 @@ export function Hud(props: HudProps) {
                 latestReceiveTimestamp={latestReceiveTimestamp}
                 connectionStatus={sourceStatus}
                 providerLatency={providerLatency}
+                healthCheck={healthCheck}
                 diagnostics={diagnostics}
               />
             )}

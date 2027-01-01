@@ -15,7 +15,8 @@ interface LiveProviderHealth {
 }
 
 export type LiveHealthCheck =
-  | { kind: 'checking' | 'unverified' }
+  | { kind: 'checking' }
+  | { kind: 'unverified'; detail: string }
   | { kind: 'verified'; checkedAt: number; provider: LiveProviderHealth }
 
 export const CHECKING_LIVE_HEALTH: LiveHealthCheck = { kind: 'checking' }
@@ -74,6 +75,23 @@ export function parseLiveProviderHealth(value: unknown): LiveProviderHealth | nu
       ?? parseLatency(provider.estimatedLatencySeconds),
     latestObservationAt: parseObservationEnd(provider.latestProcessedFile),
     latestFlashAt: latestFlashAt ?? (provider.mostRecentFlashTimestamp === null ? null : undefined),
+  }
+}
+
+export async function requestLiveHealth(
+  url: string,
+  signal: AbortSignal,
+  fetcher: typeof fetch = fetch,
+): Promise<LiveHealthCheck> {
+  try {
+    const response = await fetcher(url, { cache: 'no-store', signal })
+    if (!response.ok) return { kind: 'unverified', detail: `Health endpoint returned HTTP ${response.status}` }
+    const provider = parseLiveProviderHealth(await response.json().catch(() => null))
+    return provider
+      ? { kind: 'verified', checkedAt: Date.now(), provider }
+      : { kind: 'unverified', detail: 'Expected NOAA health data' }
+  } catch {
+    return { kind: 'unverified', detail: signal.aborted ? 'Health request timed out' : 'Health endpoint could not be reached' }
   }
 }
 

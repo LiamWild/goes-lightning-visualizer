@@ -5,6 +5,7 @@ interface LiveDiagnosticsProps {
   latestReceiveTimestamp: number | null
   connectionStatus: ConnectionStatus
   providerLatency: number | null
+  healthCheck: string
   diagnostics: SourceDiagnostics
 }
 
@@ -28,6 +29,7 @@ export function LiveDiagnostics({
   latestReceiveTimestamp,
   connectionStatus,
   providerLatency,
+  healthCheck,
   diagnostics,
 }: LiveDiagnosticsProps) {
   return (
@@ -38,6 +40,7 @@ export function LiveDiagnostics({
         <div><dt>Received (UTC)</dt><dd>{formatTimestamp(latestReceiveTimestamp)}</dd></div>
         <div><dt>End-to-end delay</dt><dd>{formatAge(latestEventTimestamp, latestReceiveTimestamp)}</dd></div>
         <div><dt>Provider delay</dt><dd>{providerLatency === null ? 'Waiting' : `${Math.round(providerLatency)}s`}</dd></div>
+        <div><dt>Health check</dt><dd>{healthCheck}</dd></div>
         <div><dt>WebSocket</dt><dd>{connectionStatus}</dd></div>
         <div><dt>Accepted</dt><dd>{diagnostics.received}</dd></div>
         <div><dt>Duplicates</dt><dd>{diagnostics.duplicates}</dd></div>

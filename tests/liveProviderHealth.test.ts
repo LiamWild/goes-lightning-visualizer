@@ -5,6 +5,7 @@ import {
   deriveHttpBaseUrl,
   describeLiveFeed,
   parseLiveProviderHealth,
+  requestLiveHealth,
 } from '../src/live/liveProviderHealth.ts'
 
 const now = Date.parse('2027-01-01T23:48:53Z')
@@ -75,10 +76,24 @@ test('distinguishes Render startup, prolonged initial failure, and loss of an es
 
 test('does not call a healthy socket offline when HTTP is blocked or still starting', () => {
   assert.match(describeLiveFeed(connection), /Checking NOAA data/)
-  assert.match(describeLiveFeed({ ...connection, health: { kind: 'unverified' } }), /status unverified/)
+  assert.match(describeLiveFeed({ ...connection, health: { kind: 'unverified', detail: 'Request failed' } }), /status unverified/)
   assert.match(describeLiveFeed({ ...connection, health: verifiedHealth({ status: 'starting' }) }), /initializing/)
   assert.match(describeLiveFeed({ ...connection, health: verifiedHealth({ status: 'unavailable' }) }), /data temporarily unavailable/)
   assert.match(describeLiveFeed({ ...connection, health: verifiedHealth({ name: 'simulated' }) }), /source unavailable/)
+})
+
+test('recovers after an actual HTTP error or a successful HTML response', async () => {
+  const signal = new AbortController().signal
+  const url = 'https://example.com/health'
+  const unavailable = await requestLiveHealth(url, signal, async () => new Response('', { status: 503 }))
+  assert.deepEqual(unavailable, { kind: 'unverified', detail: 'Health endpoint returned HTTP 503' })
+  const starting = await requestLiveHealth(url, signal, async () => new Response('<html>Starting</html>'))
+  assert.deepEqual(starting, { kind: 'unverified', detail: 'Expected NOAA health data' })
+  const recovered = await requestLiveHealth(url, signal, async (_, options) => {
+    assert.equal(options?.signal, signal)
+    return Response.json({ status: 'ok', mode: 'real', provider: { name: 'goes-glm', status: 'available' } })
+  })
+  assert.equal(recovered.kind, 'verified')
 })
 
 test('reports quiet conditions only with recent processed NOAA observations and flash evidence', () => {

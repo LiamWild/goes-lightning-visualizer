@@ -29,7 +29,7 @@ import {
   CHECKING_LIVE_HEALTH,
   deriveHttpBaseUrl,
   describeLiveFeed,
-  parseLiveProviderHealth,
+  requestLiveHealth,
   type LiveHealthCheck,
 } from './live/liveProviderHealth'
 import { useReplayController } from './replay/useReplayController'
@@ -234,30 +234,26 @@ function App() {
   useEffect(() => {
     if (sourceMode !== 'live' || !HAS_CONFIGURED_LIVE_SOURCE || !LIVE_HEALTH_URL) return
 
-    const controller = new AbortController()
-    let timer: number | undefined
+    let stopped = false
+    let request: AbortController | undefined
+    let nextPoll: number | undefined
     const loadHealth = async () => {
-      try {
-        const response = await fetch(LIVE_HEALTH_URL, {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(liveSocketOpen ? 10_000 : 65_000)]),
-        })
-        const provider = response.ok ? parseLiveProviderHealth(await response.json()) : null
-        if (!controller.signal.aborted) {
-          setLiveHealth(provider ? { kind: 'verified', checkedAt: Date.now(), provider } : { kind: 'unverified' })
-        }
-      } catch {
-        // A cold-start page, time-out, or blocked HTTP response cannot diagnose NOAA or the socket.
-        if (!controller.signal.aborted) setLiveHealth({ kind: 'unverified' })
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(() => { void loadHealth() }, 5_000)
+      const controller = new AbortController()
+      request = controller
+      const deadline = window.setTimeout(() => controller.abort(), liveSocketOpen ? 10_000 : 65_000)
+      const result = await requestLiveHealth(LIVE_HEALTH_URL, controller.signal)
+      window.clearTimeout(deadline)
+      if (!stopped) {
+        setLiveHealth(result)
+        nextPoll = window.setTimeout(() => { void loadHealth() }, 5_000)
       }
     }
 
     void loadHealth()
     return () => {
-      controller.abort()
-      window.clearInterval(timer)
+      stopped = true
+      request?.abort()
+      window.clearTimeout(nextPoll)
     }
   }, [sourceMode, liveSocketOpen])
 
@@ -425,6 +421,7 @@ function App() {
           latestReceiveTimestamp={latestReceiveTimestamp}
           liveFeedStatus={liveFeedStatus}
           providerLatency={liveHealth.kind === 'verified' ? liveHealth.provider.estimatedLatencySeconds : null}
+          healthCheck={liveHealth.kind === 'verified' ? 'Verified' : liveHealth.kind === 'unverified' ? liveHealth.detail : 'Waiting'}
           diagnostics={sourceDiagnostics}
           onSourceModeChange={changeSourceMode}
         />
