@@ -76,6 +76,7 @@ From the repository root on Windows:
 
 ```powershell
 pnpm lint
+pnpm test
 .\node_modules\.bin\tsc.cmd -b
 pnpm build
 cd backend

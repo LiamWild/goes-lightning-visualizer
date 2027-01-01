@@ -26,11 +26,11 @@ import {
 } from './geography/geographyConfig'
 import type { NationalStateSelection } from './geography/nationalTypes'
 import {
-  deriveHealthUrl,
+  CHECKING_LIVE_HEALTH,
   deriveHttpBaseUrl,
-  EMPTY_LIVE_PROVIDER_HEALTH,
+  describeLiveFeed,
   parseLiveProviderHealth,
-  type LiveProviderHealth,
+  type LiveHealthCheck,
 } from './live/liveProviderHealth'
 import { useReplayController } from './replay/useReplayController'
 import {
@@ -50,12 +50,12 @@ import './App.css'
 const EVENT_RATE_WINDOW_MS = 60_000
 const RECORDED_SOURCE_URL = '/data/recorded-lightning.sample.json'
 const LIVE_SOURCE_URL = (import.meta.env.VITE_LIGHTNING_WS_URL ?? '').trim()
-const LIVE_HEALTH_URL = import.meta.env.VITE_LIGHTNING_HEALTH_URL
-  ?? deriveHealthUrl(LIVE_SOURCE_URL)
 const LIVE_API_BASE_URL = (
-  import.meta.env.VITE_LIGHTNING_API_URL
-  ?? deriveHttpBaseUrl(LIVE_SOURCE_URL)
+  import.meta.env.VITE_LIGHTNING_API_URL?.trim()
+  || deriveHttpBaseUrl(LIVE_SOURCE_URL)
 ).replace(/\/$/, '')
+const LIVE_HEALTH_URL = import.meta.env.VITE_LIGHTNING_HEALTH_URL?.trim()
+  || (LIVE_API_BASE_URL ? `${LIVE_API_BASE_URL}/health` : '')
 const HAS_CONFIGURED_LIVE_SOURCE = LIVE_SOURCE_URL.length > 0
 const EMPTY_SOURCE_DIAGNOSTICS: SourceDiagnostics = { received: 0, duplicates: 0, malformed: 0 }
 const EMPTY_ARCHIVED_EVENTS: LightningEvent[] = []
@@ -66,13 +66,13 @@ function App() {
   const [sourceStatus, setSourceStatus] = useState<ConnectionStatus>(
     HAS_CONFIGURED_LIVE_SOURCE ? 'connecting' : 'offline',
   )
+  const [liveStartedAt, setLiveStartedAt] = useState(() => Date.now())
+  const [liveConnectedAt, setLiveConnectedAt] = useState<number | null>(null)
   const [stormCells, setStormCells] = useState<StormCellVisualState[]>([])
   const [eventsPerMinute, setEventsPerMinute] = useState(0)
   const [latestFlashTimestamp, setLatestFlashTimestamp] = useState<string | null>(null)
   const [latestReceiveTimestamp, setLatestReceiveTimestamp] = useState<number | null>(null)
-  const [liveProviderHealth, setLiveProviderHealth] = useState<LiveProviderHealth>(
-    EMPTY_LIVE_PROVIDER_HEALTH,
-  )
+  const [liveHealth, setLiveHealth] = useState<LiveHealthCheck>(CHECKING_LIVE_HEALTH)
   const [sourceDiagnostics, setSourceDiagnostics] = useState<SourceDiagnostics>(
     EMPTY_SOURCE_DIAGNOSTICS,
   )
@@ -230,28 +230,36 @@ function App() {
     return () => window.clearInterval(cleanupTimer)
   }, [])
 
+  const liveSocketOpen = sourceMode === 'live' && sourceStatus === 'connected'
   useEffect(() => {
-    if (sourceMode !== 'live' || !LIVE_HEALTH_URL) return
+    if (sourceMode !== 'live' || !HAS_CONFIGURED_LIVE_SOURCE || !LIVE_HEALTH_URL) return
 
-    let cancelled = false
+    const controller = new AbortController()
+    let timer: number | undefined
     const loadHealth = async () => {
       try {
-        const response = await fetch(LIVE_HEALTH_URL, { cache: 'no-store' })
-        if (!response.ok) throw new Error('NOAA stream health request failed')
-        const parsed = parseLiveProviderHealth(await response.json())
-        if (!cancelled && parsed) setLiveProviderHealth(parsed)
+        const response = await fetch(LIVE_HEALTH_URL, {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(liveSocketOpen ? 10_000 : 65_000)]),
+        })
+        const provider = response.ok ? parseLiveProviderHealth(await response.json()) : null
+        if (!controller.signal.aborted) {
+          setLiveHealth(provider ? { kind: 'verified', checkedAt: Date.now(), provider } : { kind: 'unverified' })
+        }
       } catch {
-        if (!cancelled) setLiveProviderHealth((current) => ({ ...current, status: 'unavailable' }))
+        // A cold-start page, time-out, or blocked HTTP response cannot diagnose NOAA or the socket.
+        if (!controller.signal.aborted) setLiveHealth({ kind: 'unverified' })
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => { void loadHealth() }, 5_000)
       }
     }
 
     void loadHealth()
-    const timer = window.setInterval(() => { void loadHealth() }, 5_000)
     return () => {
-      cancelled = true
+      controller.abort()
       window.clearInterval(timer)
     }
-  }, [sourceMode])
+  }, [sourceMode, liveSocketOpen])
 
   useEffect(() => {
     if ((sourceMode === 'live' && !HAS_CONFIGURED_LIVE_SOURCE)
@@ -304,7 +312,16 @@ function App() {
           if (isCurrent() && event.source === sourceMode) receiveStrike(event)
         },
         (status) => {
-          if (isCurrent()) setSourceStatus(status)
+          if (!isCurrent()) return
+          if (sourceMode === 'live' && status === 'connected') {
+            setLiveConnectedAt(Date.now())
+            setLiveHealth(CHECKING_LIVE_HEALTH)
+            setLatestFlashTimestamp(null)
+            setLatestReceiveTimestamp(null)
+            recentEventTimes.current = []
+            setEventsPerMinute(0)
+          }
+          setSourceStatus(status)
         },
       )
     }).catch((error: unknown) => {
@@ -336,7 +353,9 @@ function App() {
     setSourceDiagnostics(EMPTY_SOURCE_DIAGNOSTICS)
     setStormCells([])
     setSourceStatus(nextSource === 'live' && !HAS_CONFIGURED_LIVE_SOURCE ? 'offline' : 'connecting')
-    setLiveProviderHealth(EMPTY_LIVE_PROVIDER_HEALTH)
+    setLiveConnectedAt(null)
+    setLiveStartedAt(Date.now())
+    setLiveHealth(CHECKING_LIVE_HEALTH)
     setSourceMode(nextSource)
   }, [clearHistory])
 
@@ -362,6 +381,16 @@ function App() {
   const displayStatus = sourceMode === 'simulated' && geographicView.error && !simulationBoundary
     ? 'offline'
     : sourceStatus
+  const liveFeedStatus = describeLiveFeed({
+    configured: HAS_CONFIGURED_LIVE_SOURCE,
+    connection: sourceStatus,
+    connectedAt: liveConnectedAt,
+    startedAt: liveStartedAt,
+    health: liveHealth,
+    latestFlashTimestamp,
+    latestReceiveTimestamp,
+    now: clockOriginMs + timelineMaximum,
+  })
 
   return (
     <main className="app-shell">
@@ -394,7 +423,8 @@ function App() {
           eventsPerMinute={eventsPerMinute}
           latestFlashTimestamp={latestFlashTimestamp}
           latestReceiveTimestamp={latestReceiveTimestamp}
-          liveProviderHealth={liveProviderHealth}
+          liveFeedStatus={liveFeedStatus}
+          providerLatency={liveHealth.kind === 'verified' ? liveHealth.provider.estimatedLatencySeconds : null}
           diagnostics={sourceDiagnostics}
           onSourceModeChange={changeSourceMode}
         />

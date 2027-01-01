@@ -1,4 +1,3 @@
-import type { LiveProviderHealth } from '../live/liveProviderHealth'
 import type { ReplayMode } from '../replay/types'
 import type { ConnectionStatus, SourceDiagnostics } from '../sources/types'
 import type { LightningSourceId } from '../types/lightning'
@@ -14,14 +13,15 @@ interface HudProps {
   eventsPerMinute: number
   latestFlashTimestamp: string | null
   latestReceiveTimestamp: number | null
-  liveProviderHealth: LiveProviderHealth
+  liveFeedStatus: string
+  providerLatency: number | null
   diagnostics: SourceDiagnostics
   onSourceModeChange: (source: LightningSourceId) => void
 }
 
 function viewStatus({
   sourceMode, sourceStatus, replayMode, archiveLoading, archiveUnavailable, replayHasEvents,
-  eventsPerMinute, liveProviderHealth,
+  liveFeedStatus,
 }: HudProps) {
   if (replayMode === 'catching-up') return 'Returning to the latest data…'
   if (replayMode === 'paused' || replayMode === 'playing') {
@@ -35,21 +35,12 @@ function viewStatus({
     if (sourceStatus !== 'connected') return 'Loading demo data…'
     return sourceMode === 'simulated' ? 'Simulated lightning over Florida' : 'Sample lightning over Florida'
   }
-  if (sourceStatus === 'connecting') return 'Connecting to NOAA…'
-  if (sourceStatus === 'reconnecting') return 'NOAA feed offline · Reconnecting…'
-  if (sourceStatus === 'offline' || liveProviderHealth.status === 'unavailable'
-    || (liveProviderHealth.name && liveProviderHealth.name !== 'goes-glm')) return 'NOAA feed offline'
-  if (liveProviderHealth.status === 'degraded') return 'NOAA feed delayed'
-  if (eventsPerMinute > 0) return 'Receiving NOAA lightning'
-  if (liveProviderHealth.status === 'starting' || liveProviderHealth.status === null) {
-    return 'Waiting for NOAA observations…'
-  }
-  return 'No lightning received in the last minute'
+  return liveFeedStatus
 }
 
 export function Hud(props: HudProps) {
   const { sourceMode, sourceStatus, replayMode, eventsPerMinute, latestFlashTimestamp,
-    latestReceiveTimestamp, liveProviderHealth, diagnostics, onSourceModeChange } = props
+    latestReceiveTimestamp, providerLatency, diagnostics, onSourceModeChange } = props
   const isLive = sourceMode === 'live'
 
   return (
@@ -75,7 +66,7 @@ export function Hud(props: HudProps) {
                 latestEventTimestamp={latestFlashTimestamp}
                 latestReceiveTimestamp={latestReceiveTimestamp}
                 connectionStatus={sourceStatus}
-                providerLatency={liveProviderHealth.estimatedLatencySeconds}
+                providerLatency={providerLatency}
                 diagnostics={diagnostics}
               />
             )}

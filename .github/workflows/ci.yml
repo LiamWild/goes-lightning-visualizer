@@ -32,6 +32,9 @@ jobs:
       - name: Check TypeScript
         run: pnpm exec tsc -b
 
+      - name: Run frontend tests
+        run: pnpm test
+
       - name: Build frontend
         run: pnpm build
 

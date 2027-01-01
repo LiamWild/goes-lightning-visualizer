@@ -15,6 +15,7 @@ import type {
 
 const INITIAL_RECONNECT_DELAY_MS = 1_000
 const MAX_RECONNECT_DELAY_MS = 30_000
+const CONNECT_TIMEOUT_MS = 75_000
 const MAX_REMEMBERED_EVENT_IDS = 10_000
 
 interface PlaybackBatch {
@@ -30,6 +31,7 @@ export class WebSocketLightningSource implements LightningSource {
   private onStatus: SourceStatusHandler | null = null
   private socket: WebSocket | null = null
   private reconnectTimer: number | null = null
+  private connectTimer: number | null = null
   private collectionTimer: number | null = null
   private playbackTimer: number | null = null
   private reconnectAttempt = 0
@@ -61,10 +63,6 @@ export class WebSocketLightningSource implements LightningSource {
     this.reconnectAttempt = 0
     this.seenIds.clear()
     this.seenIdOrder = []
-    this.incomingWindows.clear()
-    this.playbackBatches = []
-    this.currentBatch = null
-    this.currentBatchIndex = 0
     this.diagnostics = { received: 0, duplicates: 0, malformed: 0 }
     this.emitDiagnostics()
 
@@ -87,14 +85,8 @@ export class WebSocketLightningSource implements LightningSource {
     this.stopped = true
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
-    if (this.collectionTimer !== null) window.clearTimeout(this.collectionTimer)
-    this.collectionTimer = null
-    if (this.playbackTimer !== null) window.clearTimeout(this.playbackTimer)
-    this.playbackTimer = null
-    this.incomingWindows.clear()
-    this.playbackBatches = []
-    this.currentBatch = null
-    this.currentBatchIndex = 0
+    this.clearConnectTimer()
+    this.clearPlayback()
 
     if (this.socket) {
       this.socket.onopen = null
@@ -122,9 +114,13 @@ export class WebSocketLightningSource implements LightningSource {
     try {
       const socket = new WebSocket(this.url)
       this.socket = socket
+      this.connectTimer = window.setTimeout(() => {
+        if (socket === this.socket) socket.close()
+      }, CONNECT_TIMEOUT_MS)
 
       socket.onopen = () => {
         if (socket !== this.socket) return
+        this.clearConnectTimer()
         this.reconnectAttempt = 0
         this.setStatus('connected')
       }
@@ -140,13 +136,32 @@ export class WebSocketLightningSource implements LightningSource {
 
       socket.onclose = () => {
         if (socket !== this.socket) return
+        this.clearConnectTimer()
         this.socket = null
+        // A queued flash from the old connection cannot confirm the next one.
+        this.clearPlayback()
         if (!this.stopped) this.scheduleReconnect()
       }
     } catch (error) {
       console.warn('Unable to open live lightning socket.', error)
       this.scheduleReconnect()
     }
+  }
+
+  private clearConnectTimer() {
+    if (this.connectTimer !== null) window.clearTimeout(this.connectTimer)
+    this.connectTimer = null
+  }
+
+  private clearPlayback() {
+    if (this.collectionTimer !== null) window.clearTimeout(this.collectionTimer)
+    if (this.playbackTimer !== null) window.clearTimeout(this.playbackTimer)
+    this.collectionTimer = null
+    this.playbackTimer = null
+    this.incomingWindows.clear()
+    this.playbackBatches = []
+    this.currentBatch = null
+    this.currentBatchIndex = 0
   }
 
   private scheduleReconnect() {
